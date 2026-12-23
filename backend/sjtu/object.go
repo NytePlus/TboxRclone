@@ -69,6 +69,20 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 	return &ownedReader{ReadCloser: r, release: release}, nil
 }
 
+type uploadSizeKey struct {
+	owner  *Fs
+	remote string
+}
+
+// WithUploadSizeHint scopes a declared size to one backend and remote. The
+// spool still rejects both short and excess input before any upload begins.
+func (f *Fs) WithUploadSizeHint(ctx context.Context, remote string, size int64) context.Context {
+	if size < 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, uploadSizeKey{f, remote}, size)
+}
+
 // Update implements durable uploads and opt-in sequential overwrite in the lab.
 func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
 	f := o.Backend
@@ -93,6 +107,12 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	defer session.Close()
 	s := session.Store
 	scope := session.Scope
+	size := src.Size()
+	if size < 0 {
+		if hint, ok := ctx.Value(uploadSizeKey{f, o.RemotePath}).(int64); ok {
+			size = hint
+		}
+	}
 	// Emit one bounded diagnostic per upload, including failures. These phase
 	// durations distinguish WebDAV input/staging from cloud work without logging
 	// signed URLs, credentials, or per-part request bodies.
@@ -108,10 +128,10 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	}
 	defer func() {
 		nextPhase("done")
-		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s", src.Size(),
+		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s", size,
 			durations["staging"], inputTiming.elapsed, inputTiming.calls, durations["preflight"], durations["transfer_verify"], durations["final_info"], time.Since(timingStart))
 	}()
-	r, e := s.Prepare(ctx, scope, p, inputTiming, src.Size(), int64(f.Opt.MaxUpload))
+	r, e := s.Prepare(ctx, scope, p, inputTiming, size, int64(f.Opt.MaxUpload))
 	if e != nil {
 		if errors.Is(e, journal.ErrPending) {
 			return fserrors.NoRetryError(httpStatusError{status: http.StatusLocked, err: e})
