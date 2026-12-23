@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -162,6 +163,13 @@ func (s *Store) Close() error  { return s.lock.Close() }
 func syncDir(dir string) error { return durablefile.SyncDir(dir) }
 func validID(id string) bool   { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 
+// Every mutation opens its own Store and CheckPending uses a separate reader.
+// Docker Desktop file sharing can return ENOENT for an enumerated record while
+// another goroutine renames its replacement. Coordinate only local journal I/O
+// across those handles. Never wait for a network transfer or skip a missing
+// record: it may be the only evidence of an unresolved operation.
+var recordPublication sync.RWMutex
+
 // Save atomically replaces a record and fsyncs its parent directory.
 func (s *Store) Save(r *Record) error {
 	if !validID(r.ID) {
@@ -171,18 +179,28 @@ func (s *Store) Save(r *Record) error {
 	if e != nil {
 		return e
 	}
+	recordPublication.Lock()
+	defer recordPublication.Unlock()
 	return durablefile.Replace(filepath.Join(s.Dir, r.ID+".json"), ".record-", b, s.syncDirectory)
 }
 
 // Records lists all operations; malformed entries fail closed.
 func (s *Store) Records() ([]Record, error) {
-	names, e := filepath.Glob(filepath.Join(s.Dir, "*.json"))
+	recordPublication.RLock()
+	defer recordPublication.RUnlock()
+	// Read the directory literally. Glob interprets metacharacters in the
+	// configured state path and silently ignores directory enumeration errors.
+	entries, e := os.ReadDir(s.Dir)
 	if e != nil {
 		return nil, e
 	}
 	var records []Record
-	for _, name := range names {
-		b, e := os.ReadFile(name)
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		b, e := os.ReadFile(filepath.Join(s.Dir, name))
 		if e != nil {
 			return nil, e
 		}
@@ -190,7 +208,7 @@ func (s *Store) Records() ([]Record, error) {
 		if e = json.Unmarshal(b, &r); e != nil {
 			return nil, e
 		}
-		if !validID(r.ID) || filepath.Base(name) != r.ID+".json" {
+		if !validID(r.ID) || name != r.ID+".json" {
 			return nil, errors.New("invalid journal record")
 		}
 		records = append(records, r)
