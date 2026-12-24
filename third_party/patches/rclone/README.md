@@ -15,6 +15,8 @@ sh scripts/rclone-patches.sh --check
 - WebDAV Mkdir 在 VFS 已有资源时返回 os.ErrExist，使重复 MKCOL 返回 405；rclone 后端 Mkdir 仍保持幂等。
 - PUT 在打开截断写句柄前检查 If-Match/If-None-Match 的星号、标签列表及强弱比较，条件不满足返回 412。
 - PUT 在后端关闭写句柄返回 `os.ErrExist` 时将 x/net/webdav 的通用405修正为409；实现 `HTTPStatus() int` 的清洗后端错误保留明确的4xx/5xx状态，其中云端401转成挂载侧403，避免错误触发本地WebDAV认证挑战。其他不透明关闭错误仍返回405。响应仅在PUT完成前暂存，因此不会缓存GET下载内容。
+- 流式 PUT 的请求上下文取消时，通知仍在写入或等待关闭的 VFS 上传任务。取消信号不会回滚远端已经提交的对象，结果不确定时仍需只读对账。中断后可用恢复工具处理未完成的会话。
+- VFS 的流式写入管道由上传任务负责关闭。若后端提前拒绝，写入端能取得原有错误，避免通用的管道关闭错误掩盖 507 和 409。未识别的错误仍返回 405，不向客户端输出内部消息。
 - 上游本地后端的 MKCOL、创建条件以及实体标签条件 HTTP 回归测试，先观察失败，再验证修复后通过。
 - 项目采用单读写客户端模型，不再增加 `--exclusive-access`、Tbox 专用锁表或外部 WebDAV guard；请求级语义由 rclone 与 `x/net/webdav` 负责。
 
@@ -22,7 +24,7 @@ sh scripts/rclone-patches.sh --check
 
 重建验证已从上游 `git archive HEAD` 导出两个原文件，在临时目录应用补丁，并与当前工作区逐字节比较。上游完整 WebDAV 测试与真实服务的 13 项 HTTP 检查均曾通过；该轮旧格式运行记录已在证据协议统一时清理。这些结果不等于完整 Finder 验收。
 
-注册器 overview 修复已经通过 rclone/rclone#9935 进入当前固定的上游提交；其旧格式实验记录已清理。当前补丁序列只保留尚未进入上游的 WebDAV 输入/条件/删除保护和必要的通用移动安全修复。
+注册器 overview 修复已经通过 rclone/rclone#9935 进入当前固定的上游提交；其旧格式实验记录已清理。本项目仍维护 WebDAV 请求保护、VFS 流式读写及通用移动安全补丁。
 
 `--no-recursive-delete` 为另一个默认关闭的通用选项，目录删除改走非递归 VFS Remove。本项目 Compose 开启它以保护 rmdir 的非空语义。新增 HTTP 回归先复现默认 RemoveAll 删除子文件，再验证选项开启后非空 DELETE 为405、子文件保留、清空后删除204。
 
