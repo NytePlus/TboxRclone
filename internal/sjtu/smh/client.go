@@ -122,6 +122,8 @@ type Client struct {
 	HTTP                     *http.Client
 	ReadRetries              int
 	ReadRetryDelay           time.Duration
+	ReadChunkSize            int64
+	VerifyWorkers            int
 	MultipartPartSize        int64
 	MultipartWorkers         int
 	MultipartBatchSize       int
@@ -142,6 +144,7 @@ func New(endpoint, library, space, tokenFile string) (*Client, error) {
 	return &Client{Endpoint: strings.TrimRight(endpoint, "/"), Library: library, Space: space,
 		HTTP:        &http.Client{Timeout: defaults.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		ReadRetries: defaults.ReadRetries, ReadRetryDelay: defaults.ReadRetryDelay,
+		ReadChunkSize: defaults.ReadChunkSize, VerifyWorkers: defaults.VerifyWorkers,
 		MultipartPartSize: defaults.MultipartPartSize, MultipartWorkers: defaults.MultipartWorkers, MultipartBatchSize: defaults.MultipartBatchSize,
 		TransferRetries: defaults.TransferRetries, TransferRetryDelay: defaults.TransferRetryDelay,
 		Token: func(ctx context.Context) (string, error) {

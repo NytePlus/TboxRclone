@@ -18,9 +18,11 @@ lab_writes = false
 lab_overwrite = false
 lab_move = false
 lab_delete = false
-max_upload = 2G
-max_spool = 4G
+max_upload = 8G
+max_spool = 16G
 request_timeout = 2m
+read_chunk_size = 16M
+verify_concurrency = 4
 read_retries = 2
 read_retry_delay = 200ms
 transfer_retries = 3
@@ -58,6 +60,17 @@ python3 scripts/mount-webdav-macos.py unmount
 ```
 
 默认挂载点是 `/private/tmp/tboxrclone-webdav-<uid>`。可通过 `TBOX_WEBDAV_MOUNT` 选择其他项目外路径。每次服务重启后都应重新挂载并执行 `check`，不能仅凭目录存在判断挂载有效。
+
+## 大文件与取消
+
+已有配置里的 `max_upload` 和 `max_spool` 会覆盖新版本默认值。修改前先检查未决记录并正常卸载，确认同一服务已经退出，再使用原状态目录启动和挂载。暂存预算是逻辑上限。请给本地暂存、macOS 客户端缓存和其他应用留出实际磁盘空间。
+
+- 单文件超限返回 HTTP 413。客户端声明的大小已超限时，服务在读取正文前就会拒绝请求。暂存额度或磁盘不足返回 507。已提交但尚未释放的副本也占用预算。只对已核对的已提交记录使用下方的 `-prune-committed`。
+- 服务器核对标准长度和 WebDAVFS 提供的 `X-Expected-Entity-Length`。收到的字节不足或过多时，流式 PUT 会中止。没有任何长度声明、以正常 EOF 结束的流无法与有意上传的小文件区分。
+- Finder 可以先单独创建空文件，再上传正文。取消后如看到零字节占位文件，先核对云端大小和本地原件，再决定是否移入回收站。替换操作也可能先移走旧文件，重要内容请另用新文件名上传，校验后再处理旧版。
+- 如果界面提示文件正在使用，先关闭占用程序，再检查未决记录。没有正在写入或待恢复的任务时，可以按上节正常卸载并重新挂载以刷新视图。不要强制卸载、清空回收站或删除 journal 来解锁。
+- 上传提交后仍会完整读取云端内容。分段请求绑定同一 ETag 并按原始字节顺序计算 SHA-256。单段读不完时可减小 `read_chunk_size`。已经提交但校验未完成的任务应先做只读对账，不要重发提交。
+- 大文件写入时，macOS 可能在后台仍上传分片时返回成功。保留本地原件，等对应记录进入 `Committed` 并核对大小后再断开挂载、删除源文件或覆盖同名目标。先前创建的空文件也可能有单独的成功记录。
 
 ## 状态所有权
 

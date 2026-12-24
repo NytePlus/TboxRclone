@@ -10,9 +10,11 @@
 |---|---:|---|
 | `endpoint` | `https://pan.sjtu.edu.cn` | 必须是无用户信息、查询和片段的 HTTPS origin |
 | `organization_id` | `1` | UserToken 换取 AccessToken 时使用 |
-| `max_upload` | `2G` | 单次 spool 上限，最大 1 TiB |
-| `max_spool` | `4G` | journal 管理的总逻辑 spool 预算，最大 1 PiB |
-| `request_timeout` | `2m` | 单个 SMH HTTP 请求超时 |
+| `max_upload` | `8G` | 单次 spool 上限，最大 1 TiB |
+| `max_spool` | `16G` | journal 管理的总逻辑 spool 预算，最大 1 PiB |
+| `request_timeout` | `2m` | 每个云端 HTTP 请求独立计时，含读取响应体 |
+| `read_chunk_size` | `16M` | 单次内容读取的最大范围，1–64 MiB。带宽较低时可以调小 |
+| `verify_concurrency` | `4` | 完整回读的并发范围数，1–8。每个文件同时缓冲的有效载荷最多 64 MiB，超出时自动降低并发 |
 | `read_retries` | `2` | GET/HEAD 传输错误的重试次数，范围 0–10 |
 | `read_retry_delay` | `200ms` | 只读重试的线性基础延迟 |
 | `transfer_retries` | `3` | multipart 瞬态失败后的恢复次数，范围 0–10；不会重放 confirm |

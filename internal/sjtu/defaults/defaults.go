@@ -8,8 +8,14 @@ import "time"
 const (
 	Endpoint                       = "https://pan.sjtu.edu.cn"
 	OrganizationID                 = "1"
-	MaxUploadBytes           int64 = 2 << 30
-	MaxSpoolBytes            int64 = 4 << 30
+	MaxUploadBytes           int64 = 8 << 30
+	MaxSpoolBytes            int64 = 16 << 30
+	ReadChunkSize            int64 = 16 << 20
+	MinReadChunkSize         int64 = 1 << 20
+	MaxReadChunkSize         int64 = 64 << 20
+	VerifyWorkers                  = 4
+	MaxVerifyWorkers               = 8
+	MaxVerifyBufferBytes     int64 = 64 << 20
 	MultipartPartSize        int64 = 4 << 20
 	MultipartWorkers               = 4
 	MultipartBatchSize             = 50

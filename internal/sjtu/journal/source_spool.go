@@ -60,7 +60,7 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 		return err
 	}
 	if st.Size() > max {
-		return errors.New("upload exceeds configured spool limit")
+		return ErrUploadTooLarge
 	}
 	r.SpoolKind, r.Source, r.Size = "source-file", identity, st.Size()
 	f, err := openSource(path)

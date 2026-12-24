@@ -74,6 +74,9 @@ var ErrBusy = errors.New("state store busy; retry after active transfer complete
 // ErrPending identifies a durable reservation that survives process exit.
 var ErrPending = errors.New("path has an unresolved operation")
 
+// ErrUploadTooLarge indicates that one payload exceeds its configured limit.
+var ErrUploadTooLarge = errors.New("upload exceeds configured spool limit")
+
 // CheckPending reads atomically published records without taking the transfer
 // lock. This lets unrelated reads continue while a different file is uploading.
 // It is used under the backend's in-process path ownership; it does not replace
@@ -293,7 +296,7 @@ func (s *Store) PrepareSource(ctx context.Context, scope, p, source string, max 
 
 func (s *Store) prepareWith(ctx context.Context, scope, p string, in io.Reader, size, max int64, kind, source string, overwrite bool, spool Spool) (*Record, error) {
 	if max < 0 || size > max {
-		return nil, errors.New("upload exceeds configured spool limit")
+		return nil, ErrUploadTooLarge
 	}
 	if e := s.Pending(scope, p); e != nil {
 		return nil, e

@@ -28,13 +28,16 @@ if not re.fullmatch(r'perf-code-[a-z0-9-]{3,60}', a.run_id):
     p.error('run id must be fresh perf-code-*')
 source = a.source.resolve()
 out = a.output.resolve()
-if not source.is_file() or not 0 < source.stat().st_size <= 2 << 30 or not 1 <= a.repeat <= 5:
-    p.error('requires regular1 byte..2GiB source and1..5 repetitions')
+if not source.is_file() or not 0 < source.stat().st_size <= 8 << 30 or not 1 <= a.repeat <= 5:
+    p.error('requires a regular 1 byte..8 GiB source and 1..5 repetitions')
 if ROOT/'evidence' not in out.parents or out.exists() or (ROOT/'.state'/a.run_id).exists():
     p.error('fresh repository evidence and state required')
 modes = ['length','chunked'] if a.mode == 'both' else [a.mode]
 size = source.stat().st_size
-if shutil.disk_usage(ROOT).free < size*len(modes)*a.repeat+(1 << 30):
+retained = size * (len(modes) * a.repeat - 1)
+if retained + ((8 << 30) if 'chunked' in modes else size) > 16 << 30:
+    p.error('combined test uploads exceed the 16 GiB spool budget; reduce repetitions')
+if shutil.disk_usage(ROOT).free < retained + size + (1 << 30):
     p.error('insufficient space to retain experiment spools plus1GiB headroom')
 out.mkdir(parents=True)
 env = {**os.environ, 'TBOX_PERF_RUN_ID':a.run_id}
@@ -47,6 +50,7 @@ report = {'scope':'code-driven performance experiment; not Finder acceptance', '
           'size':size,'sha256':sha,'remote_root':remote,'cases':rows,'passed':False}
 tracked = ['internal/sjtu/journal/spool.go','backend/sjtu/object.go',
            'internal/sjtu/transfer/multipart.go','internal/sjtu/recovery/recovery.go',
+           'internal/sjtu/smh/verify.go','internal/sjtu/smh/chunk.go','internal/sjtu/defaults/defaults.go',
            'scripts/performance/benchmark-webdav.py','docker-compose.performance.yml']
 (out/'code-identity.json').write_text(json.dumps({
     'git_head':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
@@ -67,7 +71,7 @@ try:
     for repetition in range(a.repeat):
         for mode in modes:
             name = f'{mode}-{repetition+1}.bin'
-            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=180)
+            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=1800)
             connection.blocksize = 1 << 20
             begin = time.monotonic()
             try:
@@ -87,7 +91,7 @@ try:
             if status not in (201,204):
                 raise RuntimeError(f'upload rejected: {status}')
             with (out/(name+'.cloud.json')).open('x') as stdout, (out/(name+'.cloud.stderr.log')).open('x') as stderr:
-                subprocess.run(compose+['run','--rm','-v',str(ROOT/'.secrets')+':/secrets:ro','go-tests','go','run','./cmd/finder-inspect','--file',name,remote],cwd=ROOT,env=env,stdout=stdout,stderr=stderr,check=True,timeout=180)
+                subprocess.run(compose+['run','--rm','-v',str(ROOT/'.secrets')+':/secrets:ro','go-tests','go','run','./cmd/finder-inspect','--timeout','30m','--file',name,remote],cwd=ROOT,env=env,stdout=stdout,stderr=stderr,check=True,timeout=1860)
             cloud = json.loads((out/(name+'.cloud.json')).read_text())
             records = [json.loads(path.read_text()) for path in (ROOT/'.state'/a.run_id).glob('*.json')]
             matches = [r for r in records if r.get('path') == remote+'/'+name]

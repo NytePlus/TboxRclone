@@ -74,6 +74,10 @@ type uploadSizeKey struct {
 	remote string
 }
 
+// UploadSizeLimit lets WebDAV reject an oversized declared length before
+// opening a destination or consuming any of the request body.
+func (f *Fs) UploadSizeLimit() int64 { return int64(f.Opt.MaxUpload) }
+
 // WithUploadSizeHint scopes a declared size to one backend and remote. The
 // spool still rejects both short and excess input before any upload begins.
 func (f *Fs) WithUploadSizeHint(ctx context.Context, remote string, size int64) context.Context {
@@ -135,6 +139,9 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	if e != nil {
 		if errors.Is(e, journal.ErrPending) {
 			return fserrors.NoRetryError(httpStatusError{status: http.StatusLocked, err: e})
+		}
+		if errors.Is(e, journal.ErrUploadTooLarge) {
+			return fserrors.NoRetryError(httpStatusError{status: http.StatusRequestEntityTooLarge, err: e})
 		}
 		if errors.Is(e, journal.ErrQuota) || errors.Is(e, syscall.ENOSPC) || errors.Is(e, syscall.EDQUOT) {
 			return fserrors.NoRetryError(httpStatusError{status: 507, err: e})
