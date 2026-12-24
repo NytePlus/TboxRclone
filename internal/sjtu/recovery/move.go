@@ -2,10 +2,7 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
 	"strings"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
@@ -69,20 +66,11 @@ func reconcileMove(ctx context.Context, s *journal.Store, c *smh.Client, r *jour
 	if info.Type == "dir" || int64(info.Size) != r.Size {
 		return errors.New("move destination differs; source backup retained")
 	}
-	reader, err := c.Open(ctx, r.Path, info, 0, -1)
+	digest, err := c.ContentSHA256(ctx, r.Path, info)
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, reader)
-	closeErr := reader.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
+	if digest != r.SHA256 {
 		return errors.New("move destination content differs; backup retained")
 	}
 	return commitMove(s, r)

@@ -3,10 +3,7 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
 	"net/url"
 	"strings"
 
@@ -62,20 +59,11 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 	if int64(info.Size) != r.Size {
 		return errors.New("remote size differs; possible concurrent change")
 	}
-	reader, e := c.Open(ctx, r.Path, info, 0, -1)
+	digest, e := c.ContentSHA256(ctx, r.Path, info)
 	if e != nil {
 		return e
 	}
-	h := sha256.New()
-	n, e := io.Copy(h, reader)
-	ce := reader.Close()
-	if e == nil {
-		e = ce
-	}
-	if e != nil {
-		return e
-	}
-	if n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
+	if digest != r.SHA256 {
 		return errors.New("remote content differs; local copy preserved")
 	}
 	// Remote verification can take arbitrarily long. The local source may have

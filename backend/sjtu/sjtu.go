@@ -49,6 +49,8 @@ func init() {
 			{Name: "max_spool", Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
 			{Name: "max_upload", Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload spool, including complete directory-move tar backups. All uploaded files use resumable multipart, including empty files."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
+			{Name: "read_chunk_size", Default: fs.SizeSuffix(defaults.ReadChunkSize), Advanced: true, Help: "Maximum bytes per cloud content request, including verification (1-64 MiB)."},
+			{Name: "verify_concurrency", Default: defaults.VerifyWorkers, Advanced: true, Help: "Parallel ranges per full-file verification (1-8), limited to 64 MiB of buffered payload per file."},
 			{Name: "read_retries", Default: defaults.ReadRetries, Advanced: true, Help: "Retries for transport failures on read-only SMH requests."},
 			{Name: "read_retry_delay", Default: fs.Duration(defaults.ReadRetryDelay), Advanced: true, Help: "Base linear delay between read-only transport retries."},
 			{Name: "transfer_retries", Default: defaults.TransferRetries, Advanced: true, Help: "Recovery attempts after transient multipart failures; confirmations are never replayed."},
@@ -78,6 +80,8 @@ type Options struct {
 	MaxSpool             fs.SizeSuffix        `config:"max_spool"`
 	MaxUpload            fs.SizeSuffix        `config:"max_upload"`
 	RequestTimeout       fs.Duration          `config:"request_timeout"`
+	ReadChunkSize        fs.SizeSuffix        `config:"read_chunk_size"`
+	VerifyConcurrency    int                  `config:"verify_concurrency"`
 	ReadRetries          int                  `config:"read_retries"`
 	ReadRetryDelay       fs.Duration          `config:"read_retry_delay"`
 	TransferRetries      int                  `config:"transfer_retries"`
@@ -108,6 +112,7 @@ type Object struct {
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
 	opt := Options{Enc: DefaultEncoding, Endpoint: defaults.Endpoint, MaxUpload: fs.SizeSuffix(defaults.MaxUploadBytes), MaxSpool: fs.SizeSuffix(defaults.MaxSpoolBytes), Organization: defaults.OrganizationID,
 		RequestTimeout: fs.Duration(defaults.RequestTimeout), ReadRetries: defaults.ReadRetries, ReadRetryDelay: fs.Duration(defaults.ReadRetryDelay),
+		ReadChunkSize: fs.SizeSuffix(defaults.ReadChunkSize), VerifyConcurrency: defaults.VerifyWorkers,
 		TransferRetries: defaults.TransferRetries, TransferRetryDelay: fs.Duration(defaults.TransferRetryDelay), MultipartPartSize: fs.SizeSuffix(defaults.MultipartPartSize),
 		MultipartConcurrency: defaults.MultipartWorkers, MultipartBatchSize: defaults.MultipartBatchSize, MaxActiveMutations: defaults.MaxActiveMutations}
 	if err := configstruct.Set(m, &opt); err != nil {
@@ -132,11 +137,15 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	if opt.MaxActiveMutations < 1 || opt.MaxActiveMutations > defaults.MaxConfiguredMutations {
 		return nil, errors.New("max_active_mutations must be between 1 and 64")
 	}
+	if int64(opt.ReadChunkSize) < defaults.MinReadChunkSize || int64(opt.ReadChunkSize) > defaults.MaxReadChunkSize || opt.VerifyConcurrency < 1 || opt.VerifyConcurrency > defaults.MaxVerifyWorkers {
+		return nil, errors.New("invalid read_chunk_size or verify_concurrency")
+	}
 	c, err := smh.New(opt.Endpoint, opt.Library, opt.Space, opt.TokenFile)
 	if err != nil {
 		return nil, err
 	}
 	c.HTTP.Timeout = time.Duration(opt.RequestTimeout)
+	c.ReadChunkSize, c.VerifyWorkers = int64(opt.ReadChunkSize), opt.VerifyConcurrency
 	c.ReadRetries, c.ReadRetryDelay = opt.ReadRetries, time.Duration(opt.ReadRetryDelay)
 	c.TransferRetries, c.TransferRetryDelay = opt.TransferRetries, time.Duration(opt.TransferRetryDelay)
 	c.MultipartPartSize, c.MultipartWorkers, c.MultipartBatchSize = int64(opt.MultipartPartSize), opt.MultipartConcurrency, opt.MultipartBatchSize

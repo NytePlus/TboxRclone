@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// Open verifies Range and the captured ETag before exposing any bytes.
-func (c *Client) Open(ctx context.Context, p string, item Item, start, length int64) (io.ReadCloser, error) {
+// openContent verifies the range and captured ETag for a single HTTP request.
+func (c *Client) openContent(ctx context.Context, p string, item Item, start, length int64) (io.ReadCloser, error) {
 	if start < 0 || length < -1 {
 		return nil, ErrProtocol
 	}

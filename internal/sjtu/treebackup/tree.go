@@ -210,20 +210,11 @@ func Verify(ctx context.Context, c *smh.Client, root string, expected map[string
 			if int64(current.Size) != e.Size {
 				return errors.New("destination file size differs")
 			}
-			reader, err := c.Open(ctx, root+"/"+name, current, 0, -1)
+			digest, err := c.ContentSHA256(ctx, root+"/"+name, current)
 			if err != nil {
 				return err
 			}
-			sum := sha256.New()
-			n, err := io.Copy(sum, reader)
-			ce := reader.Close()
-			if err != nil {
-				return err
-			}
-			if ce != nil {
-				return ce
-			}
-			if n != e.Size || hex.EncodeToString(sum.Sum(nil)) != e.SHA256 {
+			if digest != e.SHA256 {
 				return errors.New("destination file contents differ")
 			}
 		}
