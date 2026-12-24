@@ -1,5 +1,5 @@
 diff --git a/cmd/serve/webdav/webdav.go b/cmd/serve/webdav/webdav.go
-index f3cf2aa..65a4288 100644
+index f3cf2aa..c3e8269 100644
 --- a/cmd/serve/webdav/webdav.go
 +++ b/cmd/serve/webdav/webdav.go
 @@ -2,9 +2,12 @@
@@ -123,7 +123,7 @@ index f3cf2aa..65a4288 100644
  }
  
  func (rw *webdavRW) isSuccessfull() bool {
-@@ -395,7 +458,93 @@ func (w *WebDAV) postprocess(r *http.Request, remote string) {
+@@ -395,7 +458,111 @@ func (w *WebDAV) postprocess(r *http.Request, remote string) {
  	}
  }
  
@@ -160,6 +160,24 @@ index f3cf2aa..65a4288 100644
 +		return 0, errPutLength
 +	}
 +	return int64(n), nil
++}
++
++// Check the request's own backend, including when authentication selects a VFS.
++// A backend without a declared limit still validates the stream as usual.
++func (w *WebDAV) putTooLarge(ctx context.Context, size int64) bool {
++	if size <= 0 {
++		return false
++	}
++	v, err := w.getVFS(ctx)
++	if err != nil {
++		return false // Leave VFS errors to the normal handler.
++	}
++	f, ok := v.Fs().(interface{ UploadSizeLimit() int64 })
++	if !ok {
++		return false
++	}
++	limit := f.UploadSizeLimit()
++	return limit > 0 && size > limit
 +}
 +
 +// putBody tracks source completion separately from the VFS upload stream.
@@ -217,7 +235,7 @@ index f3cf2aa..65a4288 100644
  	urlPath := r.URL.Path
  	isDir := strings.HasSuffix(urlPath, "/")
  	remote := strings.Trim(urlPath, "/")
-@@ -403,6 +552,46 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+@@ -403,6 +570,56 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
  		w.serveDir(rw, r, remote)
  		return
  	}
@@ -260,11 +278,21 @@ index f3cf2aa..65a4288 100644
 +				}
 +			}
 +		}
++		// Rcat buffers the start of a stream before calling the backend.
++		// Reject a known oversize entity before that read can send 100 Continue
++		// or open a truncating handle. The backend still checks actual bytes.
++		if body, ok := r.Body.(*putBody); ok && w.putTooLarge(r.Context(), body.expected) {
++			if r.ProtoMajor == 1 {
++				rw.Header().Set("Connection", "close")
++			}
++			http.Error(rw, http.StatusText(http.StatusRequestEntityTooLarge), http.StatusRequestEntityTooLarge)
++			return
++		}
 +	}
  	// Work around bug in x/net/webdav which handles Overwrite incorrectly
  	// See: https://github.com/golang/go/issues/66059
  	// Remove when the above bug is fixed.
-@@ -412,14 +601,58 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+@@ -412,14 +629,58 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
  	// Add URL Prefix back to path since webdavhandler needs to
  	// return absolute references.
  	r.URL.Path = w.opt.HTTP.BaseURL + r.URL.Path
@@ -324,7 +352,7 @@ index f3cf2aa..65a4288 100644
  // serveDir serves a directory index at dirRemote
  // This is similar to serveDir in serve http.
  func (w *WebDAV) serveDir(rw http.ResponseWriter, r *http.Request, dirRemote string) {
-@@ -511,6 +744,9 @@ func (w *WebDAV) Shutdown() error {
+@@ -511,6 +772,9 @@ func (w *WebDAV) Shutdown() error {
  
  // logRequest is called by the webdav module on every request
  func (w *WebDAV) logRequest(r *http.Request, err error) {
@@ -334,7 +362,7 @@ index f3cf2aa..65a4288 100644
  	fs.Infof(r.URL.Path, "%s from %s", r.Method, r.RemoteAddr)
  }
  
-@@ -521,6 +757,13 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
+@@ -521,6 +785,13 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
  	if err != nil {
  		return err
  	}
@@ -348,7 +376,7 @@ index f3cf2aa..65a4288 100644
  	dir, leaf, err := VFS.StatParent(name)
  	if err != nil {
  		return err
-@@ -531,16 +774,46 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
+@@ -531,16 +802,46 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
  
  // OpenFile opens a file or a directory
  func (w *WebDAV) OpenFile(ctx context.Context, name string, flags int, perm os.FileMode) (file webdav.File, err error) {
@@ -397,7 +425,7 @@ index f3cf2aa..65a4288 100644
  }
  
  // RemoveAll removes a file or a directory and its contents
-@@ -554,7 +827,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
+@@ -554,7 +855,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
  	if err != nil {
  		return err
  	}
@@ -432,7 +460,7 @@ index f3cf2aa..65a4288 100644
  	if err != nil {
  		return err
  	}
-@@ -573,6 +872,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
+@@ -573,6 +900,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
  
  // Stat returns info about the file or directory
  func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err error) {
@@ -442,7 +470,7 @@ index f3cf2aa..65a4288 100644
  	// defer log.Trace(name, "")("fi=%+v, err = %v", &fi, &err)
  	VFS, err := w.getVFS(ctx)
  	if err != nil {
-@@ -582,14 +884,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
+@@ -582,14 +912,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
  	if err != nil {
  		return nil, err
  	}
@@ -507,7 +535,7 @@ index f3cf2aa..65a4288 100644
  }
  
  // Readdir reads directory entries from the handle
-@@ -600,6 +950,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
+@@ -600,6 +978,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
  	}
  	// Wrap each FileInfo
  	for i := range fis {
@@ -517,7 +545,7 @@ index f3cf2aa..65a4288 100644
  		fis[i] = FileInfo{FileInfo: fis[i], w: h.w}
  	}
  	return fis, nil
-@@ -723,3 +1076,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
+@@ -723,3 +1104,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
  	fs.Errorf(fi, "Expecting fs.Object or fs.Directory, got %T", entry)
  	return "application/octet-stream", nil
  }
@@ -1449,10 +1477,10 @@ index 0000000..51cc89f
 +}
 diff --git a/cmd/serve/webdav/put_stream_test.go b/cmd/serve/webdav/put_stream_test.go
 new file mode 100644
-index 0000000..8bb8bff
+index 0000000..28fe6fa
 --- /dev/null
 +++ b/cmd/serve/webdav/put_stream_test.go
-@@ -0,0 +1,254 @@
+@@ -0,0 +1,298 @@
 +//go:build !windows && !darwin
 +
 +package webdav
@@ -1480,9 +1508,12 @@ index 0000000..8bb8bff
 +type streamFixture struct {
 +	fs.Fs
 +	features fs.Features
++	limit    int64
 +}
 +
 +func (f *streamFixture) Features() *fs.Features { return &f.features }
++
++func (f *streamFixture) UploadSizeLimit() int64 { return f.limit }
 +
 +func streamingDAV(t *testing.T, put func(context.Context, io.Reader) error) (*WebDAV, string) {
 +	t.Helper()
@@ -1499,6 +1530,47 @@ index 0000000..8bb8bff
 +	require.NoError(t, err)
 +	t.Cleanup(func() { assert.NoError(t, w.Shutdown()) })
 +	return w, root
++}
++
++func TestPutDeclaredSizeLimitBeforeBody(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		length int64
++		hint   string
++		limit  int64
++		want   int
++	}{
++		{"standard", 1<<33 + 1, "", 1 << 33, 413},
++		{"sequential", -1, "8589934593", 1 << 33, 413},
++		{"conflicting", 3, "4", 3, 400},
++		{"at_limit", 3, "", 3, 201},
++		{"hint_at_limit", -1, "3", 3, 201},
++		{"unknown", -1, "", 3, 201},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			w, root := streamingDAV(t, func(context.Context, io.Reader) error { return errors.New("unexpected stream") })
++			w.f.(*streamFixture).limit = tc.limit
++			body := strings.NewReader("abc")
++			req := httptest.NewRequest(http.MethodPut, "http://fixture/item", body)
++			req.Header.Set("Expect", "100-continue")
++			req.ContentLength = tc.length
++			if tc.hint != "" {
++				req.Header.Set("X-Expected-Entity-Length", tc.hint)
++			}
++			out := httptest.NewRecorder()
++			w.ServeHTTP(out, req)
++			assert.Equal(t, tc.want, out.Code)
++			if tc.want >= 400 {
++				assert.Equal(t, 3, body.Len(), "an early rejection must not trigger 100 Continue")
++				_, err := os.Stat(root + "/item")
++				assert.ErrorIs(t, err, os.ErrNotExist)
++			} else {
++				data, err := os.ReadFile(root + "/item")
++				require.NoError(t, err)
++				assert.Equal(t, "abc", string(data))
++			}
++		})
++	}
 +}
 +
 +func TestStreamingPutPreservesEarlyRejection(t *testing.T) {

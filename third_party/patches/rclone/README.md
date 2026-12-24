@@ -14,6 +14,7 @@ sh scripts/rclone-patches.sh --check
 
 - 流式 WebDAV PUT 接受标准 `Content-Length` 和 macOS WebDAVFS 在顺序写入时发送的 `X-Expected-Entity-Length`。重复、非法或冲突的预期长度在打开目标前返回 400。即使分块请求正常结束，收到的字节数也必须与声明一致。未声明长度的请求继续按流处理。
 - 已知长度传给实现 `WithUploadSizeHint` 的后端。SJTU 只在源尺寸未知且实例和路径匹配时使用提示，并在暂存时再次核对实际长度。取消写入不会自动删除客户端先前通过独立请求创建的空文件。
+- 后端通过 `UploadSizeLimit` 声明单文件上限时，超限请求在打开写句柄、读取正文和发出 `100 Continue` 前返回 413。未声明长度的请求继续由后端检查实际字节数。
 - WebDAV Mkdir 在 VFS 已有资源时返回 os.ErrExist，使重复 MKCOL 返回 405；rclone 后端 Mkdir 仍保持幂等。
 - PUT 在打开截断写句柄前检查 If-Match/If-None-Match 的星号、标签列表及强弱比较，条件不满足返回 412。
 - PUT 在后端关闭写句柄返回 `os.ErrExist` 时将 x/net/webdav 的通用405修正为409；实现 `HTTPStatus() int` 的清洗后端错误保留明确的4xx/5xx状态，其中云端401转成挂载侧403，避免错误触发本地WebDAV认证挑战。其他不透明关闭错误仍返回405。响应仅在PUT完成前暂存，因此不会缓存GET下载内容。

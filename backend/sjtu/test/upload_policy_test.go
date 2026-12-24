@@ -209,6 +209,9 @@ func TestSingleUploadLimitStatus(t *testing.T) {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			f, sim := newSimulator(t, false)
 			f.Opt.MaxUpload, f.Opt.MaxSpool = 4, 8
+			if f.UploadSizeLimit() != 4 {
+				t.Fatal("WebDAV did not see the configured single-upload limit")
+			}
 			src := object.NewStaticObjectInfo("file", time.Now(), size, true, nil, f)
 			in := strings.NewReader("12345")
 			_, err := f.Put(context.Background(), in, src)
