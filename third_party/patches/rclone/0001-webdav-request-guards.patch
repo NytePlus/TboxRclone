@@ -1,5 +1,5 @@
 diff --git a/cmd/serve/webdav/webdav.go b/cmd/serve/webdav/webdav.go
-index f3cf2aa..65fe0c8 100644
+index f3cf2aa..31eb9dd 100644
 --- a/cmd/serve/webdav/webdav.go
 +++ b/cmd/serve/webdav/webdav.go
 @@ -2,9 +2,12 @@
@@ -320,7 +320,7 @@ index f3cf2aa..65fe0c8 100644
  	dir, leaf, err := VFS.StatParent(name)
  	if err != nil {
  		return err
-@@ -531,16 +746,43 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
+@@ -531,16 +746,46 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
  
  // OpenFile opens a file or a directory
  func (w *WebDAV) OpenFile(ctx context.Context, name string, flags int, perm os.FileMode) (file webdav.File, err error) {
@@ -349,8 +349,11 @@ index f3cf2aa..65fe0c8 100644
 +	h := Handle{Handle: f, w: w, ctx: ctx}
 +	// The VFS normally owns a long-lived context. A PUT may be cancelled
 +	// after its body reached EOF, while the backend is still uploading.
-+	if stream, ok := f.(*vfs.WriteFileHandle); ok && ctx.Value(putBodyKey{}) != nil {
-+		h.stopCancel = context.AfterFunc(ctx, stream.CancelUpload)
++	if stream, ok := f.(*vfs.WriteFileHandle); ok {
++		if body, ok := ctx.Value(putBodyKey{}).(*putBody); ok {
++			stream.SetUploadSizeHint(body.expected)
++			h.stopCancel = context.AfterFunc(ctx, stream.CancelUpload)
++		}
 +	}
 +	if copying, ok := ctx.Value(copyRequestKey{}).(*copyRequest); ok {
 +		if flags&(os.O_WRONLY|os.O_RDWR) != 0 {
@@ -366,7 +369,7 @@ index f3cf2aa..65fe0c8 100644
  }
  
  // RemoveAll removes a file or a directory and its contents
-@@ -554,7 +796,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
+@@ -554,7 +799,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
  	if err != nil {
  		return err
  	}
@@ -401,7 +404,7 @@ index f3cf2aa..65fe0c8 100644
  	if err != nil {
  		return err
  	}
-@@ -573,6 +841,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
+@@ -573,6 +844,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
  
  // Stat returns info about the file or directory
  func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err error) {
@@ -411,7 +414,7 @@ index f3cf2aa..65fe0c8 100644
  	// defer log.Trace(name, "")("fi=%+v, err = %v", &fi, &err)
  	VFS, err := w.getVFS(ctx)
  	if err != nil {
-@@ -582,14 +853,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
+@@ -582,14 +856,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
  	if err != nil {
  		return nil, err
  	}
@@ -476,7 +479,7 @@ index f3cf2aa..65fe0c8 100644
  }
  
  // Readdir reads directory entries from the handle
-@@ -600,6 +919,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
+@@ -600,6 +922,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
  	}
  	// Wrap each FileInfo
  	for i := range fis {
@@ -486,7 +489,7 @@ index f3cf2aa..65fe0c8 100644
  		fis[i] = FileInfo{FileInfo: fis[i], w: h.w}
  	}
  	return fis, nil
-@@ -723,3 +1045,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
+@@ -723,3 +1048,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
  	fs.Errorf(fi, "Expecting fs.Object or fs.Directory, got %T", entry)
  	return "application/octet-stream", nil
  }
@@ -1418,10 +1421,10 @@ index 0000000..51cc89f
 +}
 diff --git a/cmd/serve/webdav/put_stream_test.go b/cmd/serve/webdav/put_stream_test.go
 new file mode 100644
-index 0000000..bdd4977
+index 0000000..7f6449d
 --- /dev/null
 +++ b/cmd/serve/webdav/put_stream_test.go
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,161 @@
 +//go:build !windows && !darwin
 +
 +package webdav
@@ -1545,8 +1548,46 @@ index 0000000..bdd4977
 +	_, err := os.Stat(root + "/pending")
 +	assert.ErrorIs(t, err, os.ErrNotExist)
 +}
++
++type fixtureSizeKey struct{ remote string }
++
++func (f *streamFixture) WithUploadSizeHint(ctx context.Context, remote string, n int64) context.Context {
++	return context.WithValue(ctx, fixtureSizeKey{remote}, n)
++}
++
++func TestStreamingPutSizeHint(t *testing.T) {
++	for _, tc := range []struct {
++		name   string
++		length int64
++	}{
++		{"known", 2 << 20}, {"unknown", -1},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			observed := make(chan int64, 1)
++			w, _ := streamingDAV(t, func(ctx context.Context, in io.Reader) error {
++				size, ok := ctx.Value(fixtureSizeKey{"sized.bin"}).(int64)
++				if !ok {
++					size = -1
++				}
++				observed <- size
++				return putHTTPError{507}
++			})
++			req := httptest.NewRequest(http.MethodPut, "http://fixture/sized.bin", strings.NewReader(strings.Repeat("a", 2<<20)))
++			req.ContentLength = tc.length
++			out := httptest.NewRecorder()
++			w.ServeHTTP(out, req)
++			require.Equal(t, 507, out.Code)
++			select {
++			case size := <-observed:
++				require.Equal(t, tc.length, size)
++			default:
++				t.Fatal("streaming backend was not reached")
++			}
++		})
++	}
++}
 diff --git a/vfs/write.go b/vfs/write.go
-index b370d14..33b3519 100644
+index b370d14..4e3bb45 100644
 --- a/vfs/write.go
 +++ b/vfs/write.go
 @@ -84,14 +84,16 @@ func (fh *WriteFileHandle) openPending() (err error) {
@@ -1570,10 +1611,29 @@ index b370d14..33b3519 100644
  		if err != nil {
  			fs.Errorf(fh.remote, "WriteFileHandle.New Rcat failed: %v", err)
  		}
-@@ -255,6 +257,11 @@ func (fh *WriteFileHandle) Close() error {
+@@ -255,6 +257,30 @@ func (fh *WriteFileHandle) Close() error {
  	return fh.close()
  }
  
++// SetUploadSizeHint lets an opt-in backend budget a single streaming upload.
++// The context must remain a child of the upload context. Rcat and PutStream
++// retain their usual semantics, including reading to EOF and handling errors.
++func (fh *WriteFileHandle) SetUploadSizeHint(size int64) {
++	if size < 0 {
++		return
++	}
++	fh.mu.Lock()
++	defer fh.mu.Unlock()
++	if fh.opened || fh.closed {
++		return
++	}
++	if f, ok := fh.file.Fs().(interface {
++		WithUploadSizeHint(context.Context, string, int64) context.Context
++	}); ok {
++		fh.ctx = f.WithUploadSizeHint(fh.ctx, fh.remote, size)
++	}
++}
++
 +// CancelUpload interrupts an in-flight streaming upload, even when Write or
 +// Close is blocked. The owner must still close the handle exactly once.
 +// Cancellation cannot undo an object already committed by the remote.

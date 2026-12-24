@@ -12,6 +12,7 @@ sh scripts/rclone-patches.sh --check
 
 当前 `0001-webdav-request-guards.patch` 包含：
 
+- 流式 WebDAV PUT 把已知的 Content-Length 交给实现 `WithUploadSizeHint` 的后端。SJTU 只在源尺寸未知且实例和路径匹配时使用提示。暂存仍需读到 EOF 并校验实际长度。未声明长度的流及其他后端保留原逻辑。
 - WebDAV Mkdir 在 VFS 已有资源时返回 os.ErrExist，使重复 MKCOL 返回 405；rclone 后端 Mkdir 仍保持幂等。
 - PUT 在打开截断写句柄前检查 If-Match/If-None-Match 的星号、标签列表及强弱比较，条件不满足返回 412。
 - PUT 在后端关闭写句柄返回 `os.ErrExist` 时将 x/net/webdav 的通用405修正为409；实现 `HTTPStatus() int` 的清洗后端错误保留明确的4xx/5xx状态，其中云端401转成挂载侧403，避免错误触发本地WebDAV认证挑战。其他不透明关闭错误仍返回405。响应仅在PUT完成前暂存，因此不会缓存GET下载内容。

@@ -18,7 +18,7 @@
 - `DurableFileSpool` 保存输入副本；`SourceFileSpool` 只保存源路径和身份信息，每次打开或恢复都会重新核对设备号、inode、大小、mtime 和 SHA-256。源文件缺失、被替换或内容变化时拒绝继续。
 - `SourceFileSpool` 的源文件归调用方所有。TboxRclone 不会在云端 confirm 和独立内容核对完成前删除源文件，也不会替调用方自动删除源文件。
 - 失败、结果未知和未完成操作会保留 journal 与 spool。恢复是显式操作，不承诺 Finder 自动继续。
-- 默认单次上传上限为 2 GiB，总 spool 预算为 4 GiB；未知长度输入会按单次上限预留逻辑预算。
+- 默认单次上传上限为 2 GiB，总 spool 预算为 4 GiB。关闭 VFS 内容缓存时，带 Content-Length 的 WebDAV PUT 按声明长度预留，完整暂存并核对字节数后才会发起上传。流式输入长度未知时仍按单次上限预留。已提交但未释放的暂存也计入总预算。
 
 ## 文件操作
 
