@@ -2,6 +2,8 @@
 
 TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接运行原生 WebDAV 服务并使用系统文件管理器挂载，日常使用可独立于 Docker。
 
+想在 Linux 或 macOS 上直接拉取数据、上传新版本，可参考[不挂载，直接复制并核对文件](docs/verified-copies.md)。**同名等长的修改可能被默认复制跳过**，重要数据请按内容核对。
+
 ## 构建 macOS 版本
 
 取得固定版本的 rclone 子模块并应用仓库补丁：
