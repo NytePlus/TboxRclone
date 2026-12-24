@@ -49,7 +49,7 @@ root='sjtu:mac_cloud'
   "$TBOX_BIN" check ./run-02 "$root/run-02" --download --one-way
 ```
 
-默认单次上传上限为 2 GiB，暂存总预算为 4 GiB。完成的暂存副本也会占用预算。释放空间请按[恢复说明](operations.md#查看和恢复未决操作)处理已提交记录。上传后端已对本次写入回读校验，额外的目录检查还会核对被跳过的源文件。
+上传前请核对当前配置的 `max_upload` 与 `max_spool`，默认值见[运行配置](runtime-configuration.md)。完成的暂存副本也会占用预算。释放空间请按[恢复说明](operations.md#查看和恢复未决操作)处理已提交记录。上传后端已对本次写入回读校验，额外的目录检查还会核对被跳过的源文件。
 
 ## 当文件变了，大小却一样
 
