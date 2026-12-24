@@ -127,7 +127,7 @@ go test github.com/rclone/rclone/cmd/serve/webdav github.com/rclone/rclone/vfs/.
 
 初始实验矩阵：1 KiB/4 MiB/256 MiB/2 GiB 文件；1/4/8 文件并发；1/2/4/8 分片并发；4/16/32 MiB 分片（先验证服务端允许）；目录 0/1/50/51/1000 项。记录直连原始 API、rclone copy、WebDAV、Finder 四条路径。
 
-Compose 默认单文件上限 `TBOX_MAX_UPLOAD=2G`、总 spool 预算 `TBOX_MAX_SPOOL=4G`。Finder 的未知长度 PUT 按单文件上限预留逻辑预算；超过上限会中止输入，不能将 Finder 的等待或 -36 错误当作吞吐结果。提高单文件上限时也需评估总预算与并发数。
+Compose 默认单文件上限 `TBOX_MAX_UPLOAD=8G`、总 spool 预算 `TBOX_MAX_SPOOL=16G`。WebDAVFS 的分块 PUT 可携带预期文件大小，只有未提供任何长度时才需要按单文件上限预留逻辑预算；超过上限会中止输入，不能将 Finder 的等待或 -36 错误当作吞吐结果。提高单文件上限时也需评估总预算与并发数。
 
 指标：端到端吞吐、首字节、p50/p95 元数据延迟、API 次数、重试字节、RSS、CPU、缓存占用、恢复时间、残留 session 数。建议初始大文件吞吐目标为同条件直连 API 的 ≥80%，属于待测工程目标，不是当前性能结论。元数据操作与大文件传输应独立限流，防止 Finder 列目录被大上传挤死。
 

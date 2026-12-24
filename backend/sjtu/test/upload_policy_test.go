@@ -204,6 +204,29 @@ func TestMkdirCannotReplaceDurablyReservedFile(t *testing.T) {
 	}
 }
 
+func TestSingleUploadLimitStatus(t *testing.T) {
+	for _, size := range []int64{5, -1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			f, sim := newSimulator(t, false)
+			f.Opt.MaxUpload, f.Opt.MaxSpool = 4, 8
+			src := object.NewStaticObjectInfo("file", time.Now(), size, true, nil, f)
+			in := strings.NewReader("12345")
+			_, err := f.Put(context.Background(), in, src)
+			var status interface{ HTTPStatus() int }
+			if !errors.Is(err, journal.ErrUploadTooLarge) || !errors.As(err, &status) || status.HTTPStatus() != http.StatusRequestEntityTooLarge {
+				t.Fatalf("single upload limit did not expose 413: %v", err)
+			}
+			if sim.init != 0 || sim.confirm != 0 || (size >= 0 && in.Len() != 5) {
+				t.Fatal("oversize upload contacted the cloud or read a known oversize body")
+			}
+			exact := object.NewStaticObjectInfo("file", time.Now(), 4, true, nil, f)
+			if _, err := f.Put(context.Background(), strings.NewReader("safe"), exact); err != nil {
+				t.Fatal("failed to reuse path at exact limit", err)
+			}
+		})
+	}
+}
+
 func TestAggregateQuotaRejectsBeforeUploadInitialization(t *testing.T) {
 	f, sim := newSimulator(t, false)
 	f.Opt.MaxSpool = 3

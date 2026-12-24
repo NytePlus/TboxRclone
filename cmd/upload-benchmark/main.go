@@ -116,8 +116,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > 2<<30 {
-		return errors.New("fixture must be a regular file of 1 byte..2 GiB")
+	if !st.Mode().IsRegular() || st.Size() < 1 || st.Size() > defaults.MaxUploadBytes {
+		return fmt.Errorf("fixture must be a regular file of 1..%d bytes", defaults.MaxUploadBytes)
 	}
 	input, err := os.Open(*source)
 	if err != nil {
@@ -160,7 +160,7 @@ func run() error {
 	store.WriteRoot = *root
 	scope := c.Endpoint + "/" + c.Library + "/" + c.Space
 	started := time.Now()
-	record, err := store.Prepare(ctx, scope, *root+"/payload.bin", input, st.Size(), 2<<30)
+	record, err := store.Prepare(ctx, scope, *root+"/payload.bin", input, st.Size(), defaults.MaxUploadBytes)
 	staged := time.Now()
 	if err != nil {
 		return err

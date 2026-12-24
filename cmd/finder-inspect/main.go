@@ -29,7 +29,11 @@ func run() error {
 	tokenFile := flag.String("token-file", "/secrets/user-token", "SMH user token file")
 	maxDepth := flag.Int("max-depth", -1, "maximum directory recursion depth; -1 is unlimited")
 	file := flag.String("file", "", "read only this relative file in full; not a directory inventory")
+	timeout := flag.Duration("timeout", 2*time.Minute, "deadline for the entire inspection, including all ranges")
 	flag.Parse()
+	if *timeout <= 0 {
+		return fmt.Errorf("timeout must be positive")
+	}
 	if *file != "" && (path.IsAbs(*file) || path.Clean(*file) != *file || *file == "." || *file == ".." || strings.HasPrefix(*file, "../") || strings.Contains(*file, "\\")) {
 		return fmt.Errorf("file must be a clean relative path inside root")
 	}
@@ -58,7 +62,7 @@ func run() error {
 	if e = c.UseUserToken(*tokenFile, "1"); e != nil {
 		return e
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
 	files := map[string]any{}
 	dirs := []string{}

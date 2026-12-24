@@ -64,12 +64,12 @@ func (DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in io.
 	}
 	var output io.Writer = f
 	if s.MaxSpoolBytes != 0 {
-		output = &boundedSpool{f: f, remaining: reserved}
+		output = &boundedSpool{f: f, remaining: reserved, atLimit: reserved == max}
 	}
 	h := sha256.New()
 	n, e := io.Copy(io.MultiWriter(output, h), io.LimitReader(&contextReader{ctx, in}, max+1))
 	if e == nil && n > max {
-		e = errors.New("upload exceeds configured spool limit")
+		e = ErrUploadTooLarge
 	}
 	if e == nil && size >= 0 && n != size {
 		e = fmt.Errorf("input length mismatch: expected %d received %d", size, n)

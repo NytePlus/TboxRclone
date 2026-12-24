@@ -11,7 +11,7 @@ python3 scripts/performance/benchmark-webdav.py /absolute/path/payload.bin \
   evidence/ST-018-T/code-UNIQUE --run-id perf-code-UNIQUE --repeat 2
 ```
 
-脚本复用 Compose 定义，启动独立 `performance-webdav` 服务（仅监听 127.0.0.1:8688），使用新的云端实验目录和 journal。实验结束停止该服务，不影响 8686 的桌面挂载服务，不删除源文件或待恢复数据。异常退出也保存结果；新一轮使用新的运行 ID。源文件最大 2 GiB，每组最多五次，开始前检查保留 spool 的磁盘容量。
+脚本复用 Compose 定义，启动独立 `performance-webdav` 服务（仅监听 127.0.0.1:8688），使用新的云端实验目录和 journal。实验结束停止该服务，不影响 8686 的桌面挂载服务，不删除源文件或待恢复数据。异常退出也保存结果；新一轮使用新的运行 ID。源文件最大 8 GiB，每组最多五次。开始前核对累计暂存和最后一次预留能否放入 16 GiB 预算，同时检查可用磁盘。上传和独立内容核验分别有 30 分钟的实验时限。
 
 | 条件 | 代码覆盖 | 成功证据 | 失败处理 |
 | --- | --- | --- | --- |

@@ -136,6 +136,9 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		if errors.Is(e, journal.ErrPending) {
 			return fserrors.NoRetryError(httpStatusError{status: http.StatusLocked, err: e})
 		}
+		if errors.Is(e, journal.ErrUploadTooLarge) {
+			return fserrors.NoRetryError(httpStatusError{status: http.StatusRequestEntityTooLarge, err: e})
+		}
 		if errors.Is(e, journal.ErrQuota) || errors.Is(e, syscall.ENOSPC) || errors.Is(e, syscall.EDQUOT) {
 			return fserrors.NoRetryError(httpStatusError{status: 507, err: e})
 		}

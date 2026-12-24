@@ -81,10 +81,14 @@ func (s *Store) reserveSpool(ctx context.Context, f *os.File, size int64) error 
 type boundedSpool struct {
 	f         *os.File
 	remaining int64
+	atLimit   bool
 }
 
 func (w *boundedSpool) Write(p []byte) (int, error) {
 	if int64(len(p)) > w.remaining {
+		if w.atLimit {
+			return 0, ErrUploadTooLarge
+		}
 		return 0, errors.New("input exceeds reserved spool length")
 	}
 	n, err := w.f.Write(p)
