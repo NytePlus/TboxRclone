@@ -70,3 +70,7 @@ COPY/MOVE 的同路径、祖先/后代、BaseURL 和 Destination 语义由固定
 ## ZIP 子目录相对路径
 
 `0005-vfs-zip-relative-paths.patch` 直接移植自 [rclone 998c5d1](https://github.com/rclone/rclone/commit/998c5d1018dbb4f855d9f41f40c6177cbc80cc74)。下载子目录时，CreateZip 每层只追加当前目录名，避免将完整路径重复拼接。对应的 TestZipManySubDirs 核对完整条目集合和文件内容。升级固定版本包含该上游提交后可移除此补丁。
+
+## macOS 和 Windows 的 WebDAV 测试环境
+
+`0006-webdav-test-fixture.patch` 仅新增一个 Go 测试文件。上游 `webdav_test.go` 在 macOS 和 Windows 上因文件名映射差异而不参与编译，随之缺失的还有本地后端注册和回环监听地址。补丁在这两个系统上提供同样的初始化，让列表、元数据和读取错误测试可以直接运行。原有测试的构建条件、断言和运行时代码均保持不变。

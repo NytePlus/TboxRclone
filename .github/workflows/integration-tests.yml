@@ -53,6 +53,11 @@ jobs:
         run: |
           set -o pipefail
           (cd third_party/rclone && go test -race -count=1 -timeout=12m -v ./cmd/serve/webdav ./vfs) 2>&1 | tee test-results/vfs.log
+          for test_name in TestPropfindBoundedListingsAndFreshNextRequest TestReadMetadataErrorStatus \
+                           TestReadOpenFailureDoesNotSendSuccess TestDeferredReadHeadersPreserveBodylessResponses \
+                           TestReadHandleChecksCapturedHash TestReadHandleKeepsCapturedObject; do
+            grep -F -- "--- PASS: $test_name (" test-results/vfs.log
+          done
       - name: Rcat streaming regressions
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |

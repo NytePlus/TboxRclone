@@ -1,0 +1,15 @@
+diff --git a/cmd/serve/webdav/platform_fixture_test.go b/cmd/serve/webdav/platform_fixture_test.go
+new file mode 100644
+index 00000000000..1fa2ad1819c
+--- /dev/null
++++ b/cmd/serve/webdav/platform_fixture_test.go
+@@ -0,0 +1,9 @@
++//go:build darwin || windows
++
++package webdav
++
++import _ "github.com/rclone/rclone/backend/local"
++
++// Upstream webdav_test.go excludes these platforms for filename mapping
++// tests. Our request-level tests also need its loopback and local backend.
++const testBindAddress = "localhost:0"
