@@ -1,5 +1,5 @@
 diff --git a/cmd/serve/webdav/webdav.go b/cmd/serve/webdav/webdav.go
-index f3cf2aa..31eb9dd 100644
+index f3cf2aa..65a4288 100644
 --- a/cmd/serve/webdav/webdav.go
 +++ b/cmd/serve/webdav/webdav.go
 @@ -2,9 +2,12 @@
@@ -123,7 +123,7 @@ index f3cf2aa..31eb9dd 100644
  }
  
  func (rw *webdavRW) isSuccessfull() bool {
-@@ -395,7 +458,68 @@ func (w *WebDAV) postprocess(r *http.Request, remote string) {
+@@ -395,7 +458,93 @@ func (w *WebDAV) postprocess(r *http.Request, remote string) {
  	}
  }
  
@@ -143,6 +143,25 @@ index f3cf2aa..31eb9dd 100644
 +	input  *putBody
 +}
 +
++var errPutLength = errors.New("invalid or inconsistent upload length")
++
++// WebDAVFS can terminate a cancelled sequential write with a valid chunked
++// EOF. Its expected length describes the whole file, not the HTTP framing.
++func putExpectedLength(r *http.Request) (int64, error) {
++	values := r.Header.Values("X-Expected-Entity-Length")
++	if len(values) == 0 {
++		return r.ContentLength, nil
++	}
++	if len(values) != 1 {
++		return 0, errPutLength
++	}
++	n, err := strconv.ParseUint(values[0], 10, 63)
++	if err != nil || (r.ContentLength >= 0 && int64(n) != r.ContentLength) {
++		return 0, errPutLength
++	}
++	return int64(n), nil
++}
++
 +// putBody tracks source completion separately from the VFS upload stream.
 +// x/net/webdav closes destinations even after PUT or COPY input failed.
 +type putBody struct {
@@ -156,11 +175,12 @@ index f3cf2aa..31eb9dd 100644
 +	n, err := b.ReadCloser.Read(p)
 +	b.received += int64(n)
 +	if b.expected >= 0 && b.received > b.expected {
-+		err = errors.New("upload input exceeds declared size")
++		b.err = errPutLength
++		return 0, b.err
 +	}
 +	if err == io.EOF {
 +		if b.expected >= 0 && b.received != b.expected {
-+			err = io.ErrUnexpectedEOF
++			err = errPutLength
 +		} else {
 +			b.complete = true
 +		}
@@ -182,7 +202,12 @@ index f3cf2aa..31eb9dd 100644
 +		r = r.WithContext(context.WithValue(r.Context(), copyRequestKey{}, &copyRequest{source: source}))
 +	}
 +	if r.Method == "PUT" {
-+		body := &putBody{ReadCloser: r.Body, expected: r.ContentLength}
++		expected, err := putExpectedLength(r)
++		if err != nil {
++			http.Error(rw, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
++			return
++		}
++		body := &putBody{ReadCloser: r.Body, expected: expected}
 +		r = r.WithContext(context.WithValue(r.Context(), putBodyKey{}, body))
 +		r.Body = body
 +	}
@@ -192,7 +217,7 @@ index f3cf2aa..31eb9dd 100644
  	urlPath := r.URL.Path
  	isDir := strings.HasSuffix(urlPath, "/")
  	remote := strings.Trim(urlPath, "/")
-@@ -403,6 +527,46 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+@@ -403,6 +552,46 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
  		w.serveDir(rw, r, remote)
  		return
  	}
@@ -239,7 +264,7 @@ index f3cf2aa..31eb9dd 100644
  	// Work around bug in x/net/webdav which handles Overwrite incorrectly
  	// See: https://github.com/golang/go/issues/66059
  	// Remove when the above bug is fixed.
-@@ -412,14 +576,55 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+@@ -412,14 +601,58 @@ func (w *WebDAV) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
  	// Add URL Prefix back to path since webdavhandler needs to
  	// return absolute references.
  	r.URL.Path = w.opt.HTTP.BaseURL + r.URL.Path
@@ -277,6 +302,9 @@ index f3cf2aa..31eb9dd 100644
 +// opaque errors. A remote 401 is exposed as 403: the mounted WebDAV endpoint
 +// cannot satisfy the cloud's independent authentication challenge.
 +func putCloseErrorStatus(err error) int {
++	if errors.Is(err, errPutLength) {
++		return http.StatusBadRequest
++	}
 +	if errors.Is(err, os.ErrExist) {
 +		return http.StatusConflict
 +	}
@@ -296,7 +324,7 @@ index f3cf2aa..31eb9dd 100644
  // serveDir serves a directory index at dirRemote
  // This is similar to serveDir in serve http.
  func (w *WebDAV) serveDir(rw http.ResponseWriter, r *http.Request, dirRemote string) {
-@@ -511,6 +716,9 @@ func (w *WebDAV) Shutdown() error {
+@@ -511,6 +744,9 @@ func (w *WebDAV) Shutdown() error {
  
  // logRequest is called by the webdav module on every request
  func (w *WebDAV) logRequest(r *http.Request, err error) {
@@ -306,7 +334,7 @@ index f3cf2aa..31eb9dd 100644
  	fs.Infof(r.URL.Path, "%s from %s", r.Method, r.RemoteAddr)
  }
  
-@@ -521,6 +729,13 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
+@@ -521,6 +757,13 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
  	if err != nil {
  		return err
  	}
@@ -320,7 +348,7 @@ index f3cf2aa..31eb9dd 100644
  	dir, leaf, err := VFS.StatParent(name)
  	if err != nil {
  		return err
-@@ -531,16 +746,46 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
+@@ -531,16 +774,46 @@ func (w *WebDAV) Mkdir(ctx context.Context, name string, perm os.FileMode) (err
  
  // OpenFile opens a file or a directory
  func (w *WebDAV) OpenFile(ctx context.Context, name string, flags int, perm os.FileMode) (file webdav.File, err error) {
@@ -369,7 +397,7 @@ index f3cf2aa..31eb9dd 100644
  }
  
  // RemoveAll removes a file or a directory and its contents
-@@ -554,7 +799,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
+@@ -554,7 +827,33 @@ func (w *WebDAV) RemoveAll(ctx context.Context, name string) (err error) {
  	if err != nil {
  		return err
  	}
@@ -404,7 +432,7 @@ index f3cf2aa..31eb9dd 100644
  	if err != nil {
  		return err
  	}
-@@ -573,6 +844,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
+@@ -573,6 +872,9 @@ func (w *WebDAV) Rename(ctx context.Context, oldName, newName string) (err error
  
  // Stat returns info about the file or directory
  func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err error) {
@@ -414,7 +442,7 @@ index f3cf2aa..31eb9dd 100644
  	// defer log.Trace(name, "")("fi=%+v, err = %v", &fi, &err)
  	VFS, err := w.getVFS(ctx)
  	if err != nil {
-@@ -582,14 +856,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
+@@ -582,14 +884,62 @@ func (w *WebDAV) Stat(ctx context.Context, name string) (fi os.FileInfo, err err
  	if err != nil {
  		return nil, err
  	}
@@ -479,7 +507,7 @@ index f3cf2aa..31eb9dd 100644
  }
  
  // Readdir reads directory entries from the handle
-@@ -600,6 +922,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
+@@ -600,6 +950,9 @@ func (h Handle) Readdir(count int) (fis []os.FileInfo, err error) {
  	}
  	// Wrap each FileInfo
  	for i := range fis {
@@ -489,7 +517,7 @@ index f3cf2aa..31eb9dd 100644
  		fis[i] = FileInfo{FileInfo: fis[i], w: h.w}
  	}
  	return fis, nil
-@@ -723,3 +1048,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
+@@ -723,3 +1076,53 @@ func (fi FileInfo) ContentType(ctx context.Context) (contentType string, err err
  	fs.Errorf(fi, "Expecting fs.Object or fs.Directory, got %T", entry)
  	return "application/octet-stream", nil
  }
@@ -1421,10 +1449,10 @@ index 0000000..51cc89f
 +}
 diff --git a/cmd/serve/webdav/put_stream_test.go b/cmd/serve/webdav/put_stream_test.go
 new file mode 100644
-index 0000000..7f6449d
+index 0000000..8bb8bff
 --- /dev/null
 +++ b/cmd/serve/webdav/put_stream_test.go
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,254 @@
 +//go:build !windows && !darwin
 +
 +package webdav
@@ -1584,6 +1612,99 @@ index 0000000..7f6449d
 +				t.Fatal("streaming backend was not reached")
 +			}
 +		})
++	}
++}
++
++// WebDAVFS can close a cancelled sequential write with a clean chunked EOF.
++// The expected length is the only indication that a prefix is incomplete.
++func TestWebDAVFSSequentialPut(t *testing.T) {
++	for _, tc := range []struct {
++		name          string
++		lengths       []string
++		contentLength int64
++		body          string
++		ok            bool
++	}{
++		{"short", []string{"6310512927"}, -1, "prefix", false},
++		{"no_bytes", []string{"100"}, -1, "", false},
++		{"excess", []string{"3"}, -1, "prefix", false},
++		{"invalid", []string{"bad"}, -1, "prefix", false},
++		{"negative", []string{"-1"}, -1, "prefix", false},
++		{"plus", []string{"+6"}, -1, "prefix", false},
++		{"empty", []string{""}, -1, "prefix", false},
++		{"overflow", []string{"9223372036854775808"}, -1, "prefix", false},
++		{"ambiguous", []string{"6", "6"}, -1, "prefix", false},
++		{"conflict", []string{"7"}, 6, "prefix", false},
++		{"both", []string{"6"}, 6, "prefix", true},
++		{"zero", []string{"0"}, -1, "", true},
++		{"exact", []string{"6"}, -1, "prefix", true},
++		{"no_hint", nil, -1, "prefix", true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			w, root := streamingDAV(t, func(context.Context, io.Reader) error { return errors.New("unexpected stream") })
++			require.NoError(t, os.WriteFile(root+"/keep", []byte("original contents"), 0600))
++			for _, name := range []string{"keep", "new"} {
++				req := httptest.NewRequest(http.MethodPut, "http://fixture/"+name, strings.NewReader(tc.body))
++				req.ContentLength = tc.contentLength
++				if tc.contentLength < 0 {
++					req.TransferEncoding = []string{"chunked"}
++				}
++				for _, v := range tc.lengths {
++					req.Header.Add("X-Expected-Entity-Length", v)
++				}
++				out := httptest.NewRecorder()
++				w.ServeHTTP(out, req)
++				data, err := os.ReadFile(root + "/" + name)
++				if tc.ok {
++					require.Equal(t, http.StatusCreated, out.Code)
++					require.NoError(t, err)
++					require.Equal(t, tc.body, string(data))
++				} else {
++					require.Equal(t, http.StatusBadRequest, out.Code)
++					if name == "keep" {
++						require.NoError(t, err)
++						require.Equal(t, "original contents", string(data))
++						head := httptest.NewRecorder()
++						w.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "http://fixture/keep", nil))
++						require.Equal(t, "17", head.Header().Get("Content-Length"))
++						del := httptest.NewRecorder()
++						w.ServeHTTP(del, httptest.NewRequest(http.MethodDelete, "http://fixture/keep", nil))
++						require.Equal(t, http.StatusNoContent, del.Code)
++					} else {
++						require.ErrorIs(t, err, os.ErrNotExist)
++					}
++				}
++			}
++		})
++	}
++}
++
++func TestWebDAVFSStreamingAbort(t *testing.T) {
++	type outcome struct {
++		hint int64
++		err  error
++	}
++	result := make(chan outcome, 1)
++	w, _ := streamingDAV(t, func(ctx context.Context, in io.Reader) error {
++		n, _ := ctx.Value(fixtureSizeKey{"large.bin"}).(int64)
++		_, err := io.Copy(io.Discard, in)
++		result <- outcome{n, err}
++		return errors.New("end of test")
++	})
++	// Exceed the default read buffer so PutStream starts before the short EOF.
++	req := httptest.NewRequest(http.MethodPut, "http://fixture/large.bin", strings.NewReader(strings.Repeat("x", 20<<20)))
++	req.ContentLength = -1
++	req.TransferEncoding = []string{"chunked"}
++	req.Header.Set("X-Expected-Entity-Length", "6310512927")
++	out := httptest.NewRecorder()
++	w.ServeHTTP(out, req)
++	require.Equal(t, http.StatusBadRequest, out.Code)
++	select {
++	case got := <-result:
++		require.Equal(t, int64(6310512927), got.hint)
++		require.Error(t, got.err)
++	default:
++		t.Fatal("stream was not aborted at the backend")
 +	}
 +}
 diff --git a/vfs/write.go b/vfs/write.go
