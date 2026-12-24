@@ -1,0 +1,53 @@
+diff --git a/vfs/zip.go b/vfs/zip.go
+index 287777bed07..37ff7b3a906 100644
+--- a/vfs/zip.go
++++ b/vfs/zip.go
+@@ -44,7 +44,7 @@ func CreateZip(ctx context.Context, dir *Dir, w io.Writer) (err error) {
+ 				}
+ 				fs.CheckClose(in, &err)
+ 			case *Dir:
+-				name := root + e.Path()
++				name := root + e.Name()
+ 				if name != "" && name[len(name)-1] != '/' {
+ 					name += "/"
+ 				}
+diff --git a/vfs/zip_test.go b/vfs/zip_test.go
+index d15be2483e2..cf2ba4eb688 100644
+--- a/vfs/zip_test.go
++++ b/vfs/zip_test.go
+@@ -12,6 +12,7 @@ import (
+ 
+ 	"github.com/rclone/rclone/fstest"
+ 	"github.com/rclone/rclone/lib/random"
++	"github.com/stretchr/testify/assert"
+ 	"github.com/stretchr/testify/require"
+ )
+ 
+@@ -101,15 +102,20 @@ func TestZipManySubDirs(t *testing.T) {
+ 	buf := mustCreateZip(t, dir)
+ 	zr := readZip(t, buf)
+ 
+-	// paths may include directory prefixes; assert by suffix
+-	got, name := zipReadFile(t, zr, func(n string) bool { return strings.HasSuffix(n, "/top.txt") || n == "top.txt" })
+-	require.Equal(t, "top", string(got), "bad content for %s", name)
++	var names []string
++	for _, f := range zr.File {
++		names = append(names, f.Name)
++	}
++	assert.ElementsMatch(t, []string{"top.txt", "b/", "b/mid.txt", "b/c/", "b/c/deep.txt"}, names)
++
++	got, _ := zipReadFile(t, zr, func(n string) bool { return n == "top.txt" })
++	require.Equal(t, "top", string(got))
+ 
+-	got, name = zipReadFile(t, zr, func(n string) bool { return strings.HasSuffix(n, "/mid.txt") || n == "mid.txt" })
+-	require.Equal(t, "mid", string(got), "bad content for %s", name)
++	got, _ = zipReadFile(t, zr, func(n string) bool { return n == "b/mid.txt" })
++	require.Equal(t, "mid", string(got))
+ 
+-	got, name = zipReadFile(t, zr, func(n string) bool { return strings.HasSuffix(n, "/deep.txt") || n == "deep.txt" })
+-	require.Equal(t, "deep", string(got), "bad content for %s", name)
++	got, _ = zipReadFile(t, zr, func(n string) bool { return n == "b/c/deep.txt" })
++	require.Equal(t, "deep", string(got))
+ }
+ 
+ func TestZipLargeFiles(t *testing.T) {

@@ -63,3 +63,7 @@ COPY/MOVE 的同路径、祖先/后代、BaseURL 和 Destination 语义由固定
 ## 首次读取失败的响应头
 
 补丁0001延迟GET成功响应头到首批正文写出；延迟打开失败且尚未写出正文时返回502，并清除成功表示的Content-Range/ETag等头部。成功下载仍直接流式传输，不缓冲整个文件。回归先复现完整GET返回200、单段Range返回206但没有内容，再验证明确失败与同一服务重新读取成功；HEAD、空文件和真正越界的416保持原行为。完整WebDAV race/vet通过。已经发送正文后的失败不能回改状态；Finder故障恢复仍需独立验收。
+
+## ZIP 子目录相对路径
+
+`0005-vfs-zip-relative-paths.patch` 直接移植自 [rclone 998c5d1](https://github.com/rclone/rclone/commit/998c5d1018dbb4f855d9f41f40c6177cbc80cc74)。下载子目录时，CreateZip 每层只追加当前目录名，避免将完整路径重复拼接。对应的 TestZipManySubDirs 核对完整条目集合和文件内容。升级固定版本包含该上游提交后可移除此补丁。
