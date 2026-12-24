@@ -157,6 +157,8 @@ func (c observedContext) Done() <-chan struct{} {
 func TestTokenWaitCancellation(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock() // Let the test server shut down on any assertion failure.
 	c := clientAt(t, func(w http.ResponseWriter, r *http.Request) {
 		close(entered)
 		<-release
@@ -165,19 +167,31 @@ func TestTokenWaitCancellation(t *testing.T) {
 	if e := c.UseUserToken(userFile(t), "1"); e != nil {
 		t.Fatal(e)
 	}
+	// A rejected token file can end the call before any HTTP request is sent.
+	refresh, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
 	done := make(chan error, 1)
-	go func() { _, e := c.Token(context.Background()); done <- e }()
-	<-entered
-	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _, e := c.Token(refresh); done <- e }()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("refresh ended before reaching the test server: %v", err)
+	}
+	ctx, cancel := context.WithCancel(refresh)
+	defer cancel()
 	observed := make(chan struct{}, 1)
 	waiter := make(chan error, 1)
 	go func() { _, e := c.Token(observedContext{ctx, observed}); waiter <- e }()
-	<-observed // The second caller is waiting on the in-flight refresh.
+	select {
+	case <-observed: // The second caller is waiting on the in-flight refresh.
+	case err := <-waiter:
+		t.Fatalf("second caller returned without waiting for refresh: %v", err)
+	}
 	cancel()
 	if e := <-waiter; !errors.Is(e, context.Canceled) {
 		t.Fatal("waiter ignored cancellation", e)
 	}
-	close(release)
+	unblock()
 	if e := <-done; e != nil {
 		t.Fatal(e)
 	}

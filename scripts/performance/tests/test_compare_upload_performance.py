@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,7 +17,7 @@ class PerformanceComparisonTest(unittest.TestCase):
                     'cases':[{'mode':mode,'passed':True,'committed':True,'cloud_matches':not corrupt,'total_seconds':duration} for mode in ['length','chunked']]}
             (root/'api.json').write_text(json.dumps(api))
             (root/'webdav.json').write_text(json.dumps(webdav))
-            result=subprocess.run(['python3',str(SCRIPT),str(root/'api.json'),str(root/'webdav.json'),str(root/'result.json')],capture_output=True,text=True)
+            result=subprocess.run([sys.executable,str(SCRIPT),str(root/'api.json'),str(root/'webdav.json'),str(root/'result.json')],capture_output=True,text=True)
             report=json.loads((root/'result.json').read_text()) if (root/'result.json').exists() else None
             return result.returncode,report
 

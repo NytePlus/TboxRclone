@@ -1,0 +1,31 @@
+name: Prepare tests
+description: Install the project toolchains and replay the pinned rclone patches.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+        cache-dependency-path: |
+          go.sum
+          third_party/rclone/go.sum
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+    - name: Verify checkout and patch provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p test-results
+        touch "$RUNNER_TEMP/rclone-ci.conf"
+        echo "RCLONE_CONFIG=$RUNNER_TEMP/rclone-ci.conf" >> "$GITHUB_ENV"
+        run_logged() {
+          "$@" 2>&1 | tee -a test-results/setup.log
+        }
+        run_logged go version
+        run_logged go env GOOS GOARCH CGO_ENABLED
+        run_logged python --version
+        run_logged git -C third_party/rclone rev-parse HEAD
+        run_logged sh scripts/rclone-patches.sh --apply
+        run_logged sh scripts/rclone-patches.sh --check
+        run_logged python scripts/check-rclone-patch-replay.py

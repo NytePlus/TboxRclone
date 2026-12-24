@@ -107,3 +107,25 @@ python3 scripts/mount-webdav-macos.py unmount
 ```
 
 配置续期、未决操作恢复和使用限制见[文档索引](docs/README.md)。
+
+## 跨平台测试
+
+每个 PR 和每次推送到 `main` 都会触发两个 GitHub Actions 工作流，也可以在 Actions 页面手动运行。每个工作流都在 Linux、macOS 和 Windows 原生运行器上独立执行，使用固定版本的 rclone 子模块并校验补丁重放结果。
+
+| 工作流 | 覆盖范围 |
+| --- | --- |
+| [单元测试](.github/workflows/unit-tests.yml) | Go 单元测试、竞态检测、故障注入、`go vet`、Python 性能报告测试和源码布局检查 |
+| [集成测试](.github/workflows/integration-tests.yml) | rclone `fstests` 对接本地 SJTU 模拟服务，编译并启动 WebDAV 做 HTTP 验收，运行补丁涉及的 WebDAV、VFS 和 Rcat 测试 |
+
+某个平台编译或测试失败时，该任务会保留失败状态，其他平台继续运行。每次运行的日志按工作流、系统和重试次数分开归档，保存 14 天。CI 使用临时目录和回环端口，不需要个人云盘凭据。会修改真实云盘的 `TestLive*` 仅供隔离环境手动运行。
+
+三种系统都要通过相同的 HTTP 验收和关键回归用例。上游 Go 测试文件本身的构建约束仍然有效，各系统用例总数可能不同。当前 SJTU 日志和文件锁依赖 Unix 系统调用，Windows 编译失败会直接显示在 Actions 中。
+
+在已应用补丁的环境中，可以单独复现 WebDAV 验收。以下命令使用 Bash，要求有 Go 和 Python 3。
+
+```bash
+go build -o ./bin/tboxrclone-ci.exe ./cmd/tboxrclone
+python3 scripts/ci/webdav_smoke.py ./bin/tboxrclone-ci.exe
+```
+
+验收覆盖目录操作、完整与区间读取、拒绝条件覆盖、分块上传中止后保留原文件、清理残片和同名重试。
