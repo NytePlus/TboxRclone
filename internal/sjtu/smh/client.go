@@ -2,7 +2,6 @@
 package smh
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
+	"github.com/rclone/rclone/lib/pacer"
+	"github.com/rclone/rclone/lib/rest"
 )
 
 // ErrUnknown means a mutation may have executed and must not be replayed.
@@ -130,6 +131,7 @@ type Client struct {
 	TransferRetries          int
 	TransferRetryDelay       time.Duration
 	invalidateToken          func(string)
+	pacer                    *pacer.Pacer
 }
 
 // New constructs a client with bounded requests and no automatic redirects.
@@ -141,7 +143,7 @@ func New(endpoint, library, space, tokenFile string) (*Client, error) {
 	if library == "" || space == "" || strings.ContainsAny(library+space, "/\\?#") {
 		return nil, errors.New("library_id and space_id are required identifiers")
 	}
-	return &Client{Endpoint: strings.TrimRight(endpoint, "/"), Library: library, Space: space,
+	return &Client{pacer: newControlPacer(), Endpoint: strings.TrimRight(endpoint, "/"), Library: library, Space: space,
 		HTTP:        &http.Client{Timeout: defaults.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		ReadRetries: defaults.ReadRetries, ReadRetryDelay: defaults.ReadRetryDelay,
 		ReadChunkSize: defaults.ReadChunkSize, VerifyWorkers: defaults.VerifyWorkers,
@@ -195,132 +197,33 @@ func escape(p string) string {
 	}
 	return strings.Join(a, "/")
 }
-func (c *Client) address(ctx context.Context, kind, p string, q url.Values) (string, error) {
+func (c *Client) controlOptions(ctx context.Context, kind, p string, q url.Values) (*rest.Opts, error) {
 	if err := ValidatePath(p); err != nil {
-		return "", err
+		return nil, err
 	}
 	token, err := c.Token(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	values := url.Values{}
 	for k, v := range q {
 		values[k] = append([]string(nil), v...)
 	}
 	values.Set("access_token", token)
-	return c.Endpoint + "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space) + "/" + escape(p) + "?" + values.Encode(), nil
+	return &rest.Opts{RootURL: c.Endpoint, Path: "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space) + "/" + escape(p), Parameters: values}, nil
+}
+func (c *Client) address(ctx context.Context, kind, p string, q url.Values) (string, error) {
+	opts, err := c.controlOptions(ctx, kind, p, q)
+	if err != nil {
+		return "", err
+	}
+	return opts.RootURL + opts.Path + "?" + opts.Parameters.Encode(), nil
 }
 func safeTransportError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return classifyTransportError(err)
-}
-
-// JSON bounds retries of failed read-only transport requests. Mutations and
-// explicit HTTP/protocol errors are never automatically retried.
-func (c *Client) JSON(ctx context.Context, method, kind, p string, q url.Values, in, out any) error {
-	retries, delay := c.ReadRetries, c.ReadRetryDelay
-	if retries == 0 && delay == 0 {
-		retries, delay = defaults.ReadRetries, defaults.ReadRetryDelay
-	}
-	for attempt := 0; ; attempt++ {
-		err := c.jsonOnce(ctx, method, kind, p, q, in, out)
-		if (method != http.MethodGet && method != http.MethodHead) ||
-			!errors.Is(err, ErrTransport) || attempt >= retries || ctx.Err() != nil {
-			return err
-		}
-		timer := time.NewTimer(time.Duration(attempt+1) * delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
-func (c *Client) jsonOnce(ctx context.Context, method, kind, p string, q url.Values, in, out any) error {
-	address, err := c.address(ctx, kind, p, q)
-	if err != nil {
-		return err
-	}
-	var body io.Reader
-	if in != nil {
-		b, e := json.Marshal(in)
-		if e != nil {
-			return e
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, address, body)
-	if err != nil {
-		return errors.New("invalid request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	// GetBody would permit net/http to replay a request after a connection failure.
-	req.GetBody = nil
-	mutation := method != "GET" && method != "HEAD"
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		e := safeTransportError(ctx, err)
-		if mutation {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	defer resp.Body.Close()
-	c.rejectExpiredToken(req, resp)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		e := &Error{Status: resp.StatusCode, Code: readErrorCode(resp.Body)}
-		if mutation && (resp.StatusCode >= 500 || resp.StatusCode == 408) {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	if resp.StatusCode == 202 {
-		return errors.Join(ErrUnknown, errors.New("asynchronous task requires reconciliation"))
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, defaults.MaxJSONResponseBytes+1))
-	if err != nil {
-		e := safeTransportError(ctx, err)
-		if mutation {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	if int64(len(b)) > defaults.MaxJSONResponseBytes {
-		return unknownProtocol(mutation)
-	}
-	if len(b) == 0 {
-		if out != nil {
-			if mutation {
-				return errors.Join(ErrUnknown, ErrProtocol)
-			}
-			return ErrProtocol
-		}
-		return nil
-	}
-	var envelope struct {
-		Code   json.RawMessage `json:"code"`
-		Task   json.RawMessage `json:"taskId"`
-		Status json.RawMessage `json:"status"`
-	}
-	if json.Unmarshal(b, &envelope) != nil {
-		return unknownProtocol(mutation)
-	}
-	if len(envelope.Task) > 0 && string(envelope.Task) != "null" {
-		return errors.Join(ErrUnknown, errors.New("asynchronous task not complete"))
-	}
-	for _, v := range []json.RawMessage{envelope.Code, envelope.Status} {
-		if len(v) > 0 && string(v) != "0" && string(v) != "\"0\"" && string(v) != "null" {
-			return unknownProtocol(mutation)
-		}
-	}
-	if out != nil && json.Unmarshal(b, out) != nil {
-		return unknownProtocol(mutation)
-	}
-	return nil
 }
 
 func readErrorCode(body io.Reader) string {
