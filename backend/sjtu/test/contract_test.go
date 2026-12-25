@@ -129,6 +129,10 @@ func (s *contractSMH) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p string) {
+	if kind == "usage" && r.Method == http.MethodGet && r.URL.Path == "/api/v1/usage/local-library/local-space" {
+		writeJSON(w, http.StatusOK, []map[string]any{{"spaceId": "local-space", "capacity": "9007199254740993", "size": 122, "availableSpace": "9007199254740871"}})
+		return
+	}
 	if kind == "directory" {
 		s.handleDirectory(w, r, p)
 		return

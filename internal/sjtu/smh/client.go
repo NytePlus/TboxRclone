@@ -210,7 +210,11 @@ func (c *Client) controlOptions(ctx context.Context, kind, p string, q url.Value
 		values[k] = append([]string(nil), v...)
 	}
 	values.Set("access_token", token)
-	return &rest.Opts{RootURL: c.Endpoint, Path: "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space) + "/" + escape(p), Parameters: values}, nil
+	resource := "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space)
+	if p != "" || kind != "usage" {
+		resource += "/" + escape(p)
+	}
+	return &rest.Opts{RootURL: c.Endpoint, Path: resource, Parameters: values}, nil
 }
 func (c *Client) address(ctx context.Context, kind, p string, q url.Values) (string, error) {
 	opts, err := c.controlOptions(ctx, kind, p, q)
