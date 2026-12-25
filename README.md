@@ -4,6 +4,12 @@ TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接
 
 想在 Linux 或 macOS 上直接拉取数据、上传新版本，可参考[不挂载，直接复制并核对文件](docs/verified-copies.md)。**同名等长的修改可能被默认复制跳过**，重要数据请按内容核对。
 
+## 发布预览版
+
+推送形如 `v0.0.1`、`v0.0.2` 的 Git 标签会触发 [Build release](.github/workflows/release.yml)。补丁号使用十进制整数，不带前导零。工作流在 macOS、Linux 上复用单元和离线集成测试，并检查打包后的 Linux WebDAV 服务。全部通过后，GitHub Releases 将生成预发布版本，附带四个压缩包及 `SHA256SUMS`。
+
+每个压缩包包含 `tboxrclone`（WebDAV 版）和 `tbox-state`。Apple Silicon 选择 `darwin-arm64`，Intel Mac 选择 `darwin-amd64`，Linux 选择 `linux-amd64` 或 `linux-arm64`。解压后可运行 `./tboxrclone version` 查看上游版本和 TboxRclone 标签。预编译包不包含 macFUSE 挂载版。
+
 ## 构建 macOS 版本
 
 取得固定版本的 rclone 子模块并应用仓库补丁：
