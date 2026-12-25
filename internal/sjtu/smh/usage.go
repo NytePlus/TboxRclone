@@ -24,17 +24,20 @@ func (c *Client) Usage(ctx context.Context) (SpaceUsage, error) {
 	if err != nil {
 		return SpaceUsage{}, err
 	}
-	var entries []struct {
+	var entries []json.RawMessage
+	if r.status != http.StatusOK || json.Unmarshal(r.body, &entries) != nil || len(entries) != 1 {
+		return SpaceUsage{}, ErrProtocol
+	}
+	var entry struct {
 		Space     string          `json:"spaceId"`
 		Capacity  json.RawMessage `json:"capacity"`
 		Available *Int64          `json:"availableSpace"`
 		Size      *Int64          `json:"size"`
 	}
-	if r.status != http.StatusOK || json.Unmarshal(r.body, &entries) != nil ||
-		len(entries) != 1 || entries[0].Space != c.Space {
+	task, err := decodeEnvelope(entries[0], &entry)
+	if err != nil || task != "" || entry.Space != c.Space {
 		return SpaceUsage{}, ErrProtocol
 	}
-	entry := entries[0]
 	usage := SpaceUsage{Used: entry.Size, Free: entry.Available}
 	switch string(entry.Capacity) {
 	case "null":

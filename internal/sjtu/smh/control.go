@@ -16,13 +16,34 @@ import (
 )
 
 // One pacer per SMH client throttles control requests across concurrent files.
+type controlPacer struct {
+	*pacer.Pacer
+	waiter chan struct{}
+}
+
 // CallNoRetry changes the spacing, never the number of submissions. Using the
 // library directly avoids turning a failed mutation into a retryable fs error.
-func newControlPacer() *pacer.Pacer {
-	return pacer.New(pacer.CalculatorOption(pacer.NewDefault(
+func newControlPacer() *controlPacer {
+	p := pacer.New(pacer.CalculatorOption(pacer.NewDefault(
 		pacer.MinSleep(time.Millisecond), pacer.MaxSleep(200*time.Millisecond),
 		pacer.AttackConstant(0), pacer.DecayConstant(1),
 	)))
+	return &controlPacer{Pacer: p, waiter: make(chan struct{}, 1)}
+}
+
+// rclone's token wait has no context parameter. Keep at most one request
+// inside that wait so a cancellation does not queue behind every transfer.
+// Release this slot before any HTTP work, preserving network concurrency.
+func (p *controlPacer) call(ctx context.Context, fn pacer.Paced) error {
+	select {
+	case p.waiter <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return p.CallNoRetry(func() (bool, error) {
+		<-p.waiter
+		return fn()
+	})
 }
 
 type response struct {
@@ -54,7 +75,7 @@ func (c *Client) exchange(ctx context.Context, method, kind, p string, q url.Val
 		}
 		var err error
 		if c.pacer != nil {
-			err = c.pacer.CallNoRetry(call)
+			err = c.pacer.call(ctx, call)
 		} else {
 			_, err = call()
 		}

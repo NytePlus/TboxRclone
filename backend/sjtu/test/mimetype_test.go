@@ -94,6 +94,7 @@ func TestWebDAVMetadataMimeType(t *testing.T) {
 	f := capabilityFS(t, sim, nil)
 	sim.seedFile("mismatch.png", "plain text", "application/pdf")
 	sim.seedFile("noext", "plain text", "audio/ogg")
+	sim.seedFile("unknown", "plain text", "")
 	var downloads atomic.Int32
 	observeRequests(f, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/file/") {
@@ -103,8 +104,23 @@ func TestWebDAVMetadataMimeType(t *testing.T) {
 	})
 	base := startDAV(t, f)
 	client := http.Client{Timeout: 5 * time.Second}
+	prop, err := http.NewRequestWithContext(t.Context(), "PROPFIND", base+"/mismatch.png", strings.NewReader(`<propfind xmlns="DAV:"><prop><getcontenttype/></prop></propfind>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prop.Header.Set("Depth", "0")
+	prop.Header.Set("Content-Type", "application/xml")
+	resp, err := client.Do(prop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xml, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 207 || !strings.Contains(string(xml), ">application/pdf<") || downloads.Load() != 0 {
+		t.Fatalf("PROPFIND did not use cached MIME: %d %q, downloads=%d, err=%v", resp.StatusCode, xml, downloads.Load(), err)
+	}
 	for _, method := range []string{"HEAD", "GET"} {
-		for name, want := range map[string]string{"mismatch.png": "application/pdf", "noext": "audio/ogg"} {
+		for name, want := range map[string]string{"mismatch.png": "application/pdf", "noext": "audio/ogg", "unknown": "application/octet-stream"} {
 			req, err := http.NewRequestWithContext(t.Context(), method, base+"/"+name, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -122,5 +138,19 @@ func TestWebDAVMetadataMimeType(t *testing.T) {
 		if method == "HEAD" && downloads.Load() != 0 {
 			t.Errorf("HEAD read the file %d times", downloads.Load())
 		}
+	}
+	req, err := http.NewRequestWithContext(t.Context(), "GET", base+"/mismatch.png", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Range", "bytes=1-4")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 206 || resp.Header.Get("Content-Type") != "application/pdf" || resp.Header.Get("Content-Range") != "bytes 1-4/10" || string(b) != "lain" {
+		t.Fatalf("range MIME: %d %v %q %v", resp.StatusCode, resp.Header, b, err)
 	}
 }

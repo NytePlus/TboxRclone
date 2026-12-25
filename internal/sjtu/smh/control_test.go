@@ -22,6 +22,37 @@ func (p *pacingRecorder) Calculate(s pacer.State) time.Duration {
 	return 0
 }
 
+func TestControlPacerCancellableQueue(t *testing.T) {
+	p := newControlPacer()
+	// Model the head of a queue waiting for its next rclone pacing token.
+	p.waiter <- struct{}{}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := p.call(ctx, func() (bool, error) {
+		t.Fatal("queued cancellation reached the network")
+		return false, nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	<-p.waiter
+	// The waiter must be released as soon as transport starts. One slow
+	// exchange must not serialize all other already-admitted requests.
+	entered, release, finished := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(finished)
+		_ = p.call(t.Context(), func() (bool, error) { close(entered); <-release; return false, nil })
+	}()
+	<-entered
+	wait, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	err := p.call(wait, func() (bool, error) { return false, nil })
+	close(release)
+	<-finished
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestControlPacingDoesNotReplayWrites(t *testing.T) {
 	for _, method := range []string{"PUT", "POST", "DELETE"} {
 		t.Run(method, func(t *testing.T) {

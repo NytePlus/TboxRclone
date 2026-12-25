@@ -16,7 +16,6 @@ import (
 
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
-	"github.com/rclone/rclone/lib/pacer"
 	"github.com/rclone/rclone/lib/rest"
 )
 
@@ -150,7 +149,7 @@ type Client struct {
 	TransferRetries          int
 	TransferRetryDelay       time.Duration
 	invalidateToken          func(string)
-	pacer                    *pacer.Pacer
+	pacer                    *controlPacer
 }
 
 // New constructs a client with bounded requests and no automatic redirects.
