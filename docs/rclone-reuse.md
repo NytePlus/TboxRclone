@@ -9,7 +9,7 @@
 | [#14](https://github.com/NytePlus/TboxRclone/issues/14) 空间用量 | `tboxrclone about sjtu:` 或添加 `--json` | 使用当前空间的计数。缺失值和无限配额没有可报告的字节上限。真实的 0 会保留 |
 | [#15](https://github.com/NytePlus/TboxRclone/issues/15) MIME | `Object.MimeType`、WebDAV GET、HEAD 和 PROPFIND | 只读元数据。无有效提示时使用 rclone 的文件名规则 |
 | [#12](https://github.com/NytePlus/TboxRclone/issues/12) 同空间文件复制 | 同一配置的 `copy`、`copyto` 可调用 `Fs.Copy` | 需要 `lab_writes`，替换还需要 `lab_overwrite`。WebDAV COPY 仍使用原有流式路径 |
-| [#13](https://github.com/NytePlus/TboxRclone/issues/13) 整目录移到回收站 | 通过 Go 后端显式调用 `Fs.Purge` | 默认禁止。需要 `lab_writes`、`lab_delete`、`lab_purge` 全部开启。定制 CLI 没有新增通用递归删除命令 |
+| [#13](https://github.com/NytePlus/TboxRclone/issues/13) 整目录移到回收站 | 通过 Go 后端显式调用 `Fs.Purge` | 默认禁止。需要 `lab_writes`、`lab_delete`、`lab_purge` 全部开启。完整 CLI 提供上游 purge 命令，SJTU 仍受后端回收保护约束 |
 
 容量来自 [SMH 空间用量接口](https://intl.cloud.tencent.com/zh/document/product/1283/75424)。只接受与配置精确匹配的单一空间。解码后保留字节整数，`null` 容量与字段缺失在 SMH 层分开表示。不给未知的空闲量补零，也不通过总量减去已用量推算。认证失败和网络错误直接报告。
 

@@ -39,12 +39,18 @@ type tokenRefresh struct {
 // UseUserToken enables personal-space access token renewal. The private file
 // contains the existing UserToken only; interactive SSO is deliberately separate.
 func (c *Client) UseUserToken(file, org string) error {
-	if !filepath.IsAbs(file) || org == "" || strings.ContainsAny(org, "/\\?#") {
-		return errors.New("user token file must be absolute and organization must be an identifier")
+	if err := validateUserToken(file, org); err != nil {
+		return err
 	}
 	p := &personalTokens{client: c, file: file, org: org, now: time.Now}
 	c.Token = p.token
 	c.invalidateToken = p.invalidate
+	return nil
+}
+func validateUserToken(file, org string) error {
+	if !filepath.IsAbs(file) || org == "" || strings.ContainsAny(org, "/\\?#") {
+		return errors.New("user token file must be absolute and organization must be an identifier")
+	}
 	return nil
 }
 
@@ -137,34 +143,71 @@ func (p *personalTokens) invalidate(value string) {
 		p.until = time.Time{}
 	}
 }
-func (p *personalTokens) fetch(ctx context.Context, user string) (string, time.Duration, error) {
+
+type personalResponse struct {
+	Library string `json:"libraryId"`
+	Space   string `json:"spaceId"`
+	Token   string `json:"accessToken"`
+	Expires Int64  `json:"expiresIn"`
+}
+
+// DiscoverPersonal exchanges a private file for identifiers only. Runtime
+// refresh always checks the persisted binding, even after file rotation.
+func DiscoverPersonal(ctx context.Context, endpoint, file, org string) (string, string, error) {
+	c, err := New(endpoint, "discovery", "discovery", "")
+	if err != nil {
+		return "", "", err
+	}
+	if err = validateUserToken(file, org); err != nil {
+		return "", "", err
+	}
+	user, err := privateToken(file)
+	if err != nil {
+		return "", "", err
+	}
+	result, err := (&personalTokens{client: c, org: org}).exchange(ctx, user)
+	if err != nil {
+		return "", "", err
+	}
+	for _, id := range []string{result.Library, result.Space} {
+		if id == "" || id == "." || id == ".." || strings.TrimSpace(id) != id || strings.ContainsAny(id, "/\\?#\r\n\x00") || strings.Contains(id, user) || strings.Contains(id, result.Token) {
+			return "", "", ErrProtocol
+		}
+	}
+	return result.Library, result.Space, nil
+}
+
+func (p *personalTokens) exchange(ctx context.Context, user string) (*personalResponse, error) {
 	address := p.client.Endpoint + "/user/v1/space/" + url.PathEscape(p.org) + "/personal?" + url.Values{"user_token": {user}}.Encode()
 	req, e := http.NewRequestWithContext(ctx, "POST", address, bytes.NewBufferString("{}"))
 	if e != nil {
-		return "", 0, ErrProtocol
+		return nil, ErrProtocol
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.GetBody = nil
 	resp, e := p.client.HTTP.Do(req)
 	if e != nil {
-		return "", 0, safeTransportError(ctx, e)
+		return nil, safeTransportError(ctx, e)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return "", 0, &Error{Status: resp.StatusCode}
+		return nil, &Error{Status: resp.StatusCode}
 	}
 	b, e := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
 	if e != nil || len(b) > 64<<10 {
-		return "", 0, ErrProtocol
+		return nil, ErrProtocol
 	}
-	var result struct {
-		Library string `json:"libraryId"`
-		Space   string `json:"spaceId"`
-		Token   string `json:"accessToken"`
-		Expires Int64  `json:"expiresIn"`
-	}
+	var result personalResponse
+
 	if json.Unmarshal(b, &result) != nil || result.Token == "" || result.Expires <= 0 || result.Expires > 86400 {
-		return "", 0, ErrProtocol
+		return nil, ErrProtocol
+	}
+	return &result, nil
+}
+func (p *personalTokens) fetch(ctx context.Context, user string) (string, time.Duration, error) {
+	result, err := p.exchange(ctx, user)
+	if err != nil {
+		return "", 0, err
 	}
 	if result.Library != p.client.Library || result.Space != p.client.Space {
 		return "", 0, errors.New("refreshed credentials belong to a different account or space")

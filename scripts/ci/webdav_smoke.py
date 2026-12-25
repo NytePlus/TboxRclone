@@ -61,7 +61,26 @@ def exercise(port):
     request("DELETE", "/lab", 204)
 
 
-def main(binary):
+def bridge(client, root, port, env):
+    config = root / "client.conf"
+    config.write_text(f"[drive]\ntype = webdav\nvendor = other\nurl = http://127.0.0.1:{port}/\n")
+    source = root / "source"
+    source.mkdir()
+    payload = bytes(range(256)) * 257
+    (source / "sample.bin").write_bytes(payload)
+
+    def run(*args):
+        subprocess.run([str(client), "--config", str(config), "--retries", "1", *args],
+                       cwd=root, env=env, check=True, timeout=30)
+
+    run("copy", str(source), "drive:models", "--immutable")
+    run("check", str(source), "drive:models", "--download")
+    run("copyto", "drive:models/sample.bin", str(root / "result.bin"))
+    if (root / "result.bin").read_bytes() != payload:
+        raise RuntimeError("WebDAV copyto returned different content")
+
+
+def main(binary, client=None):
     with TemporaryDirectory(prefix="tbox-webdav-") as tmp:
         root = Path(tmp)
         files = root / "files"
@@ -79,7 +98,10 @@ def main(binary):
         with log.open("wb") as stream:
             process = subprocess.Popen(command, cwd=tmp, env=env, stdout=stream, stderr=subprocess.STDOUT)
             try:
-                exercise(server_port(process, log))
+                port = server_port(process, log)
+                exercise(port)
+                if client:
+                    bridge(client, root, port, env)
                 if process.poll() is not None:
                     raise RuntimeError(f"WebDAV exited unexpectedly ({process.returncode})")
             except Exception:
@@ -95,4 +117,4 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None)

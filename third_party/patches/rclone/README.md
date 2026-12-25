@@ -76,3 +76,11 @@ COPY/MOVE 的同路径、祖先/后代、BaseURL 和 Destination 语义由固定
 ## macOS 和 Windows 的 WebDAV 测试环境
 
 `0006-webdav-test-fixture.patch` 仅新增一个 Go 测试文件。上游 `webdav_test.go` 在 macOS 和 Windows 上因文件名映射差异而不参与编译，随之缺失的还有本地后端注册和回环监听地址。补丁在这两个系统上提供同样的初始化，让列表、元数据和读取错误测试可以直接运行。原有测试的构建条件、断言和运行时代码均保持不变。
+
+## WebDAV 流式覆盖保护（0001）
+
+仅在 WebDAV 的 PUT 和 COPY 目标使用 VFS 流式写句柄、目标已存在且后端声明 PartialUploads 时，当前句柄会隐藏 PutStream，让 Rcat 在完整读取输入后再调用 Put。小文件保存在内存中，超过阈值使用系统临时目录，多个并发覆盖的临时空间需求会累加。未修改共享的 Features。新建文件、普通 rcat、非 WebDAV 入口及不声明该属性的 SJTU 与 S3 均沿用原路径。最终写入失败或有其他写者时无法保证原子替换。回归用例为 TestWebDAVPartialOverwrite。
+
+## 0007 · 单文件不可变检查的上游回移
+
+固定基线还没有包含上游 [575633c](https://github.com/rclone/rclone/commit/575633cf6cd0ec80f25a0c9bc97cf7f5644fa21e) 和 [dc98c21](https://github.com/rclone/rclone/commit/dc98c216f2c83653a83cc0ed20175bd42b174939)。本补丁仅回移这两个提交及其测试，替换本项目先前的通用实现。指定 --immutable 时，单文件复制和移动拒绝修改已存在且需传输的目标，禁止同时使用 --no-check-dest。--copy-dest 也不能绕过保护。升级到包含两个提交的版本时移除该补丁。

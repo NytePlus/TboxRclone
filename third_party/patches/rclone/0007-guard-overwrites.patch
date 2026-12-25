@@ -1,0 +1,191 @@
+diff --git a/fs/operations/copy_test.go b/fs/operations/copy_test.go
+index e717f3b..dfd0255 100644
+--- a/fs/operations/copy_test.go
++++ b/fs/operations/copy_test.go
+@@ -126,6 +126,40 @@ func TestCopyFile(t *testing.T) {
+ 	r.CheckRemoteItems(t, file2)
+ }
+ 
++func TestCopyFileImmutable(t *testing.T) {
++	ctx := context.Background()
++	ctx, ci := fs.AddConfig(ctx)
++	r := fstest.NewRun(t)
++	defer accounting.GlobalStats().ResetCounters()
++
++	ci.Immutable = true
++
++	file1 := r.WriteFile("existing", "potato", t1)
++	r.CheckLocalItems(t, file1)
++
++	err := operations.CopyFile(ctx, r.Fremote, r.Flocal, file1.Path, file1.Path)
++	require.NoError(t, err)
++	r.CheckRemoteItems(t, file1)
++
++	// Copying an unchanged file again is fine
++	err = operations.CopyFile(ctx, r.Fremote, r.Flocal, file1.Path, file1.Path)
++	require.NoError(t, err)
++	r.CheckRemoteItems(t, file1)
++
++	// Should fail with ErrorImmutableModified and not modify local or remote files
++	file2 := r.WriteFile("existing", "tomatoes", t2)
++	r.CheckLocalItems(t, file2)
++	err = operations.CopyFile(ctx, r.Fremote, r.Flocal, file2.Path, file2.Path)
++	assert.ErrorIs(t, err, fs.ErrorImmutableModified)
++	r.CheckLocalItems(t, file2)
++	r.CheckRemoteItems(t, file1)
++
++	ci.NoCheckDest = true
++	err = operations.CopyFile(ctx, r.Fremote, r.Flocal, file2.Path, file2.Path)
++	assert.EqualError(t, err, "can't use --no-check-dest with --immutable")
++	r.CheckRemoteItems(t, file1)
++}
++
+ // Find the longest file name for writing to local
+ func maxLengthFileName(t *testing.T, r *fstest.Run) string {
+ 	require.NoError(t, r.Flocal.Mkdir(context.Background(), "")) // create the root
+@@ -267,6 +301,35 @@ func TestCopyFileCompareDest(t *testing.T) {
+ 	r.CheckRemoteItems(t, file2, file3, file4, file5bdst)
+ }
+ 
++// Test with CopyDest and Immutable set
++func TestCopyFileCopyDestImmutable(t *testing.T) {
++	ctx := context.Background()
++	ctx, ci := fs.AddConfig(ctx)
++	r := fstest.NewRun(t)
++	defer accounting.GlobalStats().ResetCounters()
++
++	if r.Fremote.Features().Copy == nil {
++		t.Skip("Skipping test as remote does not support server-side copy")
++	}
++
++	ci.CopyDest = []string{r.FremoteName + "/CopyDest"}
++	ci.Immutable = true
++
++	fdst, err := fs.NewFs(ctx, r.FremoteName+"/dst")
++	require.NoError(t, err)
++
++	file1 := r.WriteObject(ctx, "dst/one", "one", t1)
++	file2 := r.WriteObject(ctx, "CopyDest/one", "onet2", t2)
++	file3 := r.WriteFile("one", "onet2", t2)
++	r.CheckRemoteItems(t, file1, file2)
++
++	// A match in --copy-dest must not replace a different destination
++	err = operations.CopyFile(ctx, fdst, r.Flocal, file3.Path, file3.Path)
++	assert.ErrorIs(t, err, fs.ErrorImmutableModified)
++	r.CheckRemoteItems(t, file1, file2)
++	r.CheckLocalItems(t, file3)
++}
++
+ // Test with CopyDest set
+ func TestCopyFileCopyDest(t *testing.T) {
+ 	ctx := context.Background()
+diff --git a/fs/operations/operations.go b/fs/operations/operations.go
+index 002481d..e729ac8 100644
+--- a/fs/operations/operations.go
++++ b/fs/operations/operations.go
+@@ -1704,6 +1704,10 @@ func copyDest(ctx context.Context, fdst fs.Fs, dst, src fs.Object, CopyDest, bac
+ 	opt.updateModTime = false
+ 	if equal(ctx, src, CopyDestFile, opt) {
+ 		if dst == nil || !Equal(ctx, src, dst) {
++			// Leave a different destination for the caller to reject
++			if dst != nil && fs.GetConfig(ctx).Immutable {
++				return false, nil
++			}
+ 			if dst != nil && backupDir != nil {
+ 				err = MoveBackupDir(ctx, backupDir, dst)
+ 				if err != nil {
+@@ -2073,6 +2077,9 @@ func MoveCaseInsensitive(ctx context.Context, fdst fs.Fs, fsrc fs.Fs, dstFileNam
+ // moveOrCopyFile moves or copies a single file possibly to a new name
+ func moveOrCopyFile(ctx context.Context, fdst fs.Fs, fsrc fs.Fs, dstFileName string, srcFileName string, cp bool, allowOverlap bool) (err error) {
+ 	ci := fs.GetConfig(ctx)
++	if ci.NoCheckDest && ci.Immutable {
++		return errors.New("can't use --no-check-dest with --immutable")
++	}
+ 	logger, usingLogger := GetLogger(ctx)
+ 	dstFilePath := path.Join(fdst.Root(), dstFileName)
+ 	srcFilePath := path.Join(fsrc.Root(), srcFileName)
+@@ -2154,6 +2161,13 @@ func moveOrCopyFile(ctx context.Context, fdst fs.Fs, fsrc fs.Fs, dstFileName str
+ 		}
+ 	}
+ 	if needTransfer {
++		// If files are treated as immutable, fail if destination exists and does not match
++		if ci.Immutable && dstObj != nil {
++			err = fs.CountError(ctx, fserrors.NoRetryError(fs.ErrorImmutableModified))
++			fs.Errorf(dstObj, "Source and destination exist but do not match: %v", err)
++			logger(ctx, TransferError, srcObj, dstObj, err)
++			return err
++		}
+ 		// If destination already exists, then we must move it into --backup-dir if required
+ 		if dstObj != nil && backupDir != nil {
+ 			err = MoveBackupDir(ctx, backupDir, dstObj)
+diff --git a/fs/operations/operations_test.go b/fs/operations/operations_test.go
+index 49e7f60..52db82f 100644
+--- a/fs/operations/operations_test.go
++++ b/fs/operations/operations_test.go
+@@ -1007,6 +1007,25 @@ func TestMoveFileWithIgnoreExisting(t *testing.T) {
+ 	r.CheckRemoteItems(t, file1)
+ }
+ 
++func TestMoveFileImmutable(t *testing.T) {
++	ctx := context.Background()
++	ctx, ci := fs.AddConfig(ctx)
++	r := fstest.NewRun(t)
++	defer accounting.GlobalStats().ResetCounters()
++
++	ci.Immutable = true
++
++	file1 := r.WriteObject(ctx, "existing", "potato", t1)
++	r.CheckRemoteItems(t, file1)
++
++	// Should fail with ErrorImmutableModified and leave the source in place
++	file2 := r.WriteFile("existing", "tomatoes", t2)
++	err := operations.MoveFile(ctx, r.Fremote, r.Flocal, file2.Path, file2.Path)
++	assert.ErrorIs(t, err, fs.ErrorImmutableModified)
++	r.CheckLocalItems(t, file2)
++	r.CheckRemoteItems(t, file1)
++}
++
+ func TestCaseInsensitiveMoveFile(t *testing.T) {
+ 	ctx := context.Background()
+ 	r := fstest.NewRun(t)
+diff --git a/fs/sync/sync_test.go b/fs/sync/sync_test.go
+index 09366cf..b7a140b 100644
+--- a/fs/sync/sync_test.go
++++ b/fs/sync/sync_test.go
+@@ -2256,6 +2256,36 @@ func TestSyncMultipleCompareDest(t *testing.T) {
+ 	r.CheckRemoteItems(t, fdest1, fdest2, fdest3)
+ }
+ 
++// Test with CopyDest and Immutable set
++func TestSyncCopyDestImmutable(t *testing.T) {
++	ctx := context.Background()
++	ctx, ci := fs.AddConfig(ctx)
++	r := fstest.NewRun(t)
++	defer accounting.GlobalStats().ResetCounters()
++
++	if r.Fremote.Features().Copy == nil {
++		t.Skip("Skipping test as remote does not support server-side copy")
++	}
++
++	ci.CopyDest = []string{r.FremoteName + "/CopyDest"}
++	ci.Immutable = true
++
++	fdst, err := fs.NewFs(ctx, r.FremoteName+"/dst")
++	require.NoError(t, err)
++
++	file1 := r.WriteObject(ctx, "dst/one", "one", t1)
++	file2 := r.WriteObject(ctx, "CopyDest/one", "onet2", t2)
++	file3 := r.WriteFile("one", "onet2", t2)
++	r.CheckRemoteItems(t, file1, file2)
++
++	// A match in --copy-dest must not replace a different destination
++	accounting.GlobalStats().ResetCounters()
++	err = CopyDir(ctx, fdst, r.Flocal, false)
++	assert.EqualError(t, err, fs.ErrorImmutableModified.Error())
++	r.CheckRemoteItems(t, file1, file2)
++	r.CheckLocalItems(t, file3)
++}
++
+ // Test with CopyDest set
+ func TestSyncCopyDest(t *testing.T) {
+ 	ctx := context.Background()
