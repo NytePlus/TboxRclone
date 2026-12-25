@@ -6,8 +6,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 // SourceIdentity is persisted in the journal, never the source's content.
@@ -23,19 +24,19 @@ type SourceIdentity struct {
 // only; deleting a caller-owned source is deliberately not part of this contract.
 type SourceFileSpool struct{ Path string }
 
-func sourceIdentity(path string, st os.FileInfo) (*SourceIdentity, error) {
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !ok || !st.Mode().IsRegular() {
-		return nil, errors.New("source must be a regular file with filesystem identity")
+func sourceIdentity(f *os.File, path string) (*SourceIdentity, os.FileInfo, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
 	}
-	return &SourceIdentity{Path: path, Device: uint64(sys.Dev), Inode: uint64(sys.Ino), Mtime: st.ModTime()}, nil
-}
-
-// Nonblocking open prevents a replacement FIFO from hanging recovery. NOFOLLOW
-// rejects final-component symlinks atomically; validate checks the opened inode
-// and the current pathname before any content is consumed.
-func openSource(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if !st.Mode().IsRegular() {
+		return nil, nil, errors.New("source must be a regular file")
+	}
+	dev, ino, err := localfile.Identity(f, st)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &SourceIdentity{Path: path, Device: dev, Inode: ino, Mtime: st.ModTime()}, st, nil
 }
 
 func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io.Reader, _, max int64) error {
@@ -49,11 +50,12 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 	if err != nil {
 		return err
 	}
-	st, err := os.Lstat(path)
+	f, err := localfile.OpenRead(path)
 	if err != nil {
 		return err
 	}
-	identity, err := sourceIdentity(path, st)
+	defer f.Close()
+	identity, st, err := sourceIdentity(f, path)
 	if err != nil {
 		return err
 	}
@@ -61,11 +63,6 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 		return ErrUploadTooLarge
 	}
 	r.SpoolKind, r.Source, r.Size = "source-file", identity, st.Size()
-	f, err := openSource(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
 	reader := &sourceReader{File: f, record: *r}
 	if err = reader.validate(); err != nil {
 		return err
@@ -107,7 +104,7 @@ func (SourceFileSpool) Open(_ *Store, r *Record) (SpoolReader, error) {
 	if r.Source == nil || !filepath.IsAbs(r.Source.Path) {
 		return nil, errors.New("invalid source spool identity")
 	}
-	f, err := openSource(r.Source.Path)
+	f, err := localfile.OpenRead(r.Source.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -134,18 +131,17 @@ type sourceReader struct {
 
 func (f *sourceReader) validate() error {
 	expected := f.record.Source
-	for _, stat := range []func() (os.FileInfo, error){f.File.Stat, func() (os.FileInfo, error) { return os.Lstat(expected.Path) }} {
-		st, err := stat()
-		if err != nil {
-			return err
-		}
-		id, err := sourceIdentity(expected.Path, st)
-		if err != nil {
-			return err
-		}
-		if id.Device != expected.Device || id.Inode != expected.Inode || !id.Mtime.Equal(expected.Mtime) || st.Size() != f.record.Size {
-			return errors.New("source identity or content changed")
-		}
+	id, st, err := sourceIdentity(f.File, expected.Path)
+	if err != nil {
+		return err
+	}
+	current, err := localfile.PathInfo(expected.Path)
+	if err != nil {
+		return err
+	}
+	if id.Device != expected.Device || id.Inode != expected.Inode || !id.Mtime.Equal(expected.Mtime) || st.Size() != f.record.Size ||
+		!current.Mode().IsRegular() || !os.SameFile(st, current) || !current.ModTime().Equal(expected.Mtime) || current.Size() != f.record.Size {
+		return errors.New("source identity or content changed")
 	}
 	return nil
 }

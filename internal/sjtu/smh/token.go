@@ -9,11 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 // personalTokens keeps short-lived credentials in memory, scoped to one Client.
@@ -48,13 +49,13 @@ func (c *Client) UseUserToken(file, org string) error {
 }
 
 func privateToken(file string) (string, error) {
-	f, e := os.Open(file)
+	f, e := localfile.OpenRead(file)
 	if e != nil {
 		return "", errors.New("cannot read user token file")
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+	if e != nil || !st.Mode().IsRegular() || !localfile.Private(f, st) {
 		return "", errors.New("user token file must be a private regular file (0600)")
 	}
 	b, e := io.ReadAll(io.LimitReader(f, 64<<10+1))

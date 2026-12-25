@@ -12,6 +12,16 @@ runs:
     - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version: '3.13'
+    - name: Create private Windows test storage
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        icacls $dir.FullName /inheritance:r /grant:r "*${sid}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        "TMP=$($dir.FullName)" >> $env:GITHUB_ENV
+        "TEMP=$($dir.FullName)" >> $env:GITHUB_ENV
     - name: Verify checkout and patch provenance
       shell: bash
       run: |

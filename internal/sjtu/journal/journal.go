@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nyte/TboxRclone/internal/durablefile"
+	"github.com/nyte/TboxRclone/internal/localfile"
 	"github.com/nyte/TboxRclone/internal/pathclaims"
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
@@ -106,7 +106,7 @@ func CheckPending(dir, scope, p string) error {
 	if err != nil {
 		return err
 	}
-	if !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+	if !localfile.PrivateDir(dir, st) {
 		return errors.New("state directory must be a private directory (0700)")
 	}
 	return (&Store{Dir: dir}).Pending(scope, p)
@@ -114,7 +114,7 @@ func CheckPending(dir, scope, p string) error {
 
 // OpenContext waits for an available store or context cancellation.
 func OpenContext(ctx context.Context, dir string) (*Store, error) {
-	return openContext(ctx, dir, syscall.LOCK_EX)
+	return openContext(ctx, dir, localfile.Exclusive)
 }
 
 // OpenConcurrentContext permits disjoint backend operations to publish separate
@@ -122,7 +122,7 @@ func OpenContext(ctx context.Context, dir string) (*Store, error) {
 // and all affected path leases, including subtrees for directory mutations.
 // A record has exactly one writer. Standalone recovery must still use Open.
 func OpenConcurrentContext(ctx context.Context, dir string) (*Store, error) {
-	return openContext(ctx, dir, syscall.LOCK_SH)
+	return openContext(ctx, dir, localfile.Shared)
 }
 
 func openContext(ctx context.Context, dir string, mode int) (*Store, error) {
@@ -145,7 +145,7 @@ func openContext(ctx context.Context, dir string, mode int) (*Store, error) {
 }
 
 // Open takes a nonblocking process lock; callers must Close it.
-func Open(dir string) (*Store, error) { return openMode(dir, syscall.LOCK_EX) }
+func Open(dir string) (*Store, error) { return openMode(dir, localfile.Exclusive) }
 
 func openMode(dir string, mode int) (*Store, error) {
 	if !filepath.IsAbs(dir) {
@@ -158,27 +158,27 @@ func openMode(dir string, mode int) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+	if !localfile.PrivateDir(dir, st) {
 		return nil, errors.New("state directory must be a private directory (0700)")
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := localfile.OpenLock(filepath.Join(dir, "lock"))
 	if err != nil {
 		return nil, err
 	}
-	if err = syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB); err != nil {
+	if err = localfile.TryLock(f, mode); err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		if errors.Is(err, localfile.ErrBusy) {
 			return nil, ErrBusy
 		}
 		return nil, err
 	}
-	return &Store{VerifyMode: defaults.VerifyMode, Dir: dir, lock: f, exclusive: mode == syscall.LOCK_EX, syncDirectory: syncDir}, nil
+	return &Store{VerifyMode: defaults.VerifyMode, Dir: dir, lock: f, exclusive: mode == localfile.Exclusive}, nil
 }
 
 // Close releases the process lock.
-func (s *Store) Close() error  { return s.lock.Close() }
-func syncDir(dir string) error { return durablefile.SyncDir(dir) }
-func validID(id string) bool   { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
+func (s *Store) Close() error { return s.lock.Close() }
+
+func validID(id string) bool { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 
 // Every mutation opens its own Store and CheckPending uses a separate reader.
 // Docker Desktop file sharing can return ENOENT for an enumerated record while
@@ -187,7 +187,7 @@ func validID(id string) bool   { b, e := hex.DecodeString(id); return e == nil &
 // record: it may be the only evidence of an unresolved operation.
 var recordPublication sync.RWMutex
 
-// Save atomically replaces a record and fsyncs its parent directory.
+// Save atomically replaces a record using the platform durability primitives.
 func (s *Store) Save(r *Record) error {
 	if !validID(r.ID) {
 		return errors.New("invalid operation ID")
@@ -217,7 +217,7 @@ func (s *Store) Records() ([]Record, error) {
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		b, e := os.ReadFile(filepath.Join(s.Dir, name))
+		b, e := localfile.ReadFile(filepath.Join(s.Dir, name))
 		if e != nil {
 			return nil, e
 		}
