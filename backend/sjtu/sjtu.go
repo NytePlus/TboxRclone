@@ -362,8 +362,8 @@ func (f *Fs) Mkdir(ctx context.Context, dir string) error {
 	return f.mkdirCloudPath(ctx, p)
 }
 
-// mkdirCloudPath accepts an already encoded cloud path.
-func (f *Fs) mkdirCloudPath(ctx context.Context, p string) error {
+// mkdirCloudPathOnce accepts an already encoded cloud path.
+func (f *Fs) mkdirCloudPathOnce(ctx context.Context, p string) error {
 	if p == "" || p == "." {
 		return nil
 	}

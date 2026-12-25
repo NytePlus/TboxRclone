@@ -47,3 +47,10 @@
 按 head_sha 配对两个工作流，逐项核对三个平台的竞态单测、vet、模拟契约、CLI、编译产物 HTTP、WebDAV/VFS 和 Rcat。
 每个任务保留相应日志。#24 新增的 capabilityFS 与契约测试使用相同的测试目录清理逻辑，
 仅 Go 测试二进制可以在测试结束时关闭该临时树下的实例锁。AboutCLI 子进程退出后由系统释放锁。
+
+首轮 `5120e54` 的 [Windows 单测](https://github.com/NytePlus/TboxRclone/actions/runs/51729351068/job/159914494697)
+通过锁、文件身份、权限和配额用例，但 TestDistinctUploadsReachDataPlaneTogether/new_parent 报 path busy。
+同一目录的并发请求原本只共享逐级创建流程，另一请求的快速查询仍可能持有读锁。
+现将同一空间、状态目录和路径的初始查询纳入共享流程，保留逐级创建和其他操作的独占检查。
+新增 TestConcurrentEnsureSharesInitialLookup 核对等待者超时、原请求成功且只发一次查询。
+本地 Linux 使用 race 连跑 10 次目录并发、查询次数、双上传重叠和单上传取消恢复用例，全部通过。

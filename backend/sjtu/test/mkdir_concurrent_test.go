@@ -111,3 +111,42 @@ func TestConcurrentEnsureDirectory(t *testing.T) {
 		})
 	}
 }
+
+// A sibling arriving during the fast lookup must not acquire another read
+// lease that can outlive the first caller's transition to directory creation.
+func TestConcurrentEnsureSharesInitialLookup(t *testing.T) {
+	f, _ := newSimulator(t, false)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var requests atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(entered)
+		}
+		select {
+		case <-release:
+			json.NewEncoder(w).Encode(smh.Item{Type: "dir"})
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	f.Client.Endpoint, f.Client.HTTP = server.URL, server.Client()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	first := make(chan error, 1)
+	go func() { first <- f.Mkdir(ctx, "shared") }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	waiter, stop := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer stop()
+	err := f.Mkdir(waiter, "shared")
+	close(release)
+	if firstErr := <-first; firstErr != nil {
+		t.Fatal(firstErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) || requests.Load() != 1 {
+		t.Fatalf("waiter: %v, cloud lookups: %d", err, requests.Load())
+	}
+}
