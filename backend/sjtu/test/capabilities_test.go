@@ -57,8 +57,6 @@ func (s *contractSMH) seedFile(name, data, contentType string) {
 	s.nodes[key(p)] = &contractNode{path: p, data: []byte(data), etag: fmt.Sprintf("%x", sha256.Sum256([]byte(data))), modified: time.Now().UTC(), contentType: contentType}
 }
 
-type intercept func(*http.Request) (*http.Response, error)
-
 func (s *contractSMH) copyFile(w http.ResponseWriter, source, target, strategy string) {
 	from, to := s.nodes[key(source)], s.nodes[key(target)]
 	parent := s.nodes[key(path.Dir(target))]
@@ -76,6 +74,29 @@ func (s *contractSMH) copyFile(w http.ResponseWriter, source, target, strategy s
 	s.nodes[key(target)] = &dst
 	writeJSON(w, http.StatusOK, map[string]any{"path": strings.Split(target, "/")})
 }
+
+func recycleFixture(id uint64, name string) map[string]any {
+	return map[string]any{"recycledItemId": id, "spaceId": "local-space", "type": "dir",
+		"originalPath": strings.Split(name, "/"), "remainingTime": 30}
+}
+
+func (s *contractSMH) trashDirectory(w http.ResponseWriter, p string) {
+	n := s.nodes[key(p)]
+	if n == nil || !n.dir {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	for k := range s.nodes {
+		if k == key(p) || strings.HasPrefix(k, key(p)+"/") {
+			delete(s.nodes, k)
+		}
+	}
+	id := 9007199254740992 + s.serial.Add(1)
+	s.recycled = append(s.recycled, recycleFixture(id, n.path))
+	writeJSON(w, http.StatusOK, map[string]any{"recycledItemId": id})
+}
+
+type intercept func(*http.Request) (*http.Response, error)
 
 func (fn intercept) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 

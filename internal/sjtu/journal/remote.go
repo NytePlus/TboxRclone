@@ -19,6 +19,11 @@ func (s *Store) BeginCopy(ctx context.Context, scope, source, target, etag, crc6
 		OldETag: etag, SourceCRC64: crc64, Size: size, Overwrite: overwrite})
 }
 
+// BeginPurge reserves a whole subtree without staging any of its contents.
+func (s *Store) BeginPurge(ctx context.Context, scope, target string) (*Record, error) {
+	return s.beginRemote(ctx, &Record{Scope: scope, Kind: "purge", Path: target})
+}
+
 // beginRemote publishes an intent before the only permitted submission. No
 // spool is created. A crash after this point must never trigger blind replay.
 func (s *Store) beginRemote(ctx context.Context, r *Record) (*Record, error) {

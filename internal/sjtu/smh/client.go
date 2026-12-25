@@ -211,7 +211,7 @@ func (c *Client) controlOptions(ctx context.Context, kind, p string, q url.Value
 	}
 	values.Set("access_token", token)
 	resource := "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space)
-	if p != "" || kind != "usage" {
+	if p != "" || kind != "usage" && kind != "recycled" {
 		resource += "/" + escape(p)
 	}
 	return &rest.Opts{RootURL: c.Endpoint, Path: resource, Parameters: values}, nil

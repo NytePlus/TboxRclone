@@ -46,6 +46,7 @@ func init() {
 			{Name: "lab_overwrite", Default: false, Help: "Experimental sequential overwrite under the single-controlled-client contract; requires lab_writes. No external writers allowed."},
 			{Name: "lab_move", Default: false, Help: "Experimental journaled file and directory moves under the single-controlled-client contract; requires lab_writes."},
 			{Name: "lab_delete", Default: false, Help: "Experimental trash deletion under the single-controlled-client contract; requires lab_writes."},
+			{Name: "lab_purge", Default: false, Help: "Enable explicit recursive directory trash after verifying the library keeps recycled items. Requires lab_writes and lab_delete. Never enable on a library without retention."},
 			{Name: "max_spool", Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
 			{Name: "max_upload", Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload spool, including complete directory-move tar backups. All uploaded files use resumable multipart, including empty files."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
@@ -76,6 +77,7 @@ type Options struct {
 	LabWrites            bool                 `config:"lab_writes"`
 	LabOverwrite         bool                 `config:"lab_overwrite"`
 	LabDelete            bool                 `config:"lab_delete"`
+	LabPurge             bool                 `config:"lab_purge"`
 	LabMove              bool                 `config:"lab_move"`
 	MaxSpool             fs.SizeSuffix        `config:"max_spool"`
 	MaxUpload            fs.SizeSuffix        `config:"max_upload"`
@@ -117,6 +119,9 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 		MultipartConcurrency: defaults.MultipartWorkers, MultipartBatchSize: defaults.MultipartBatchSize, MaxActiveMutations: defaults.MaxActiveMutations}
 	if err := configstruct.Set(m, &opt); err != nil {
 		return nil, err
+	}
+	if opt.LabPurge && (!opt.LabWrites || !opt.LabDelete) {
+		return nil, errors.New("lab_purge requires both lab_writes and lab_delete")
 	}
 	root = strings.Trim(root, "/")
 	if err := validateStandardPath(root, opt.Enc); err != nil {
@@ -178,6 +183,12 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	}
 	if !opt.LabWrites {
 		f.FeatureSet.Copy = nil
+	}
+	// With ordinary deletion enabled the handler must remain installed
+	// even when lab_purge is off. A nil Purge would make operations.Purge
+	// silently recurse through Remove and Rmdir instead.
+	if !opt.LabWrites || !opt.LabDelete {
+		f.FeatureSet.Purge = nil
 	}
 	if root != "" {
 		i, e := c.Info(ctx, opt.Enc.FromStandardPath(root))

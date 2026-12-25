@@ -49,6 +49,11 @@ func acceptReceipt(s *journal.Store, r *journal.Record, result smh.Result) error
 		if !slices.Equal(result.Path, strings.Split(r.Path, "/")) {
 			return errors.Join(smh.ErrUnknown, errors.New("copy returned no exact destination receipt"))
 		}
+	case "purge":
+		if result.RecycledID == "" {
+			return errors.Join(smh.ErrUnknown, errors.New("recursive deletion did not return a recycle ID"))
+		}
+		r.RecycledID = string(result.RecycledID)
 	default:
 		return errors.New("unsupported remote receipt")
 	}
@@ -85,6 +90,8 @@ func reconcileRemote(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	switch r.Kind {
 	case "copy":
 		item, err = verifyCopy(ctx, c, r)
+	case "purge":
+		err = verifyPurge(ctx, c, r)
 	default:
 		return smh.Item{}, errors.New("unsupported remote verification")
 	}
@@ -97,6 +104,20 @@ func reconcileRemote(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 		return smh.Item{}, err
 	}
 	return item, nil
+}
+
+func verifyPurge(ctx context.Context, c *smh.Client, r *journal.Record) error {
+	if err := c.VerifyRecycledDirectory(ctx, r.Path, r.RecycledID); err != nil {
+		return err
+	}
+	_, err := c.Info(ctx, r.Path)
+	if smh.IsStatus(err, 404) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errors.New("purge target still exists or was recreated; refusing replay")
 }
 
 func verifyCopy(ctx context.Context, c *smh.Client, r *journal.Record) (smh.Item, error) {

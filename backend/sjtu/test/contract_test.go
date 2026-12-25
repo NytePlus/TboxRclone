@@ -38,12 +38,13 @@ type contractUpload struct {
 }
 
 type contractSMH struct {
-	t       *testing.T
-	server  *httptest.Server
-	mu      sync.Mutex
-	nodes   map[string]*contractNode
-	uploads map[string]*contractUpload
-	serial  atomic.Uint64
+	t        *testing.T
+	server   *httptest.Server
+	mu       sync.Mutex
+	nodes    map[string]*contractNode
+	uploads  map[string]*contractUpload
+	recycled []map[string]any
+	serial   atomic.Uint64
 }
 
 type loopbackOnlyTransport struct {
@@ -63,6 +64,7 @@ func newContractSMH(t *testing.T) *contractSMH {
 	s := &contractSMH{t: t, nodes: map[string]*contractNode{}, uploads: map[string]*contractUpload{}}
 	s.putDir("codex-api-lab")
 	s.putDir("codex-api-lab/local-contract")
+	s.recycled = []map[string]any{recycleFixture(1, "codex-api-lab/previous")}
 	s.server = httptest.NewTLSServer(http.HandlerFunc(s.serveHTTP))
 	t.Cleanup(s.server.Close)
 	return s
@@ -130,6 +132,10 @@ func (s *contractSMH) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p string) {
+	if kind == "recycled" && r.Method == http.MethodGet && p == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"totalNum": len(s.recycled), "contents": s.recycled})
+		return
+	}
 	if kind == "usage" && r.Method == http.MethodGet && r.URL.Path == "/api/v1/usage/local-library/local-space" {
 		writeJSON(w, http.StatusOK, []map[string]any{{"spaceId": "local-space", "capacity": "9007199254740993", "size": 122, "availableSpace": "9007199254740871"}})
 		return
@@ -210,7 +216,17 @@ func (s *contractSMH) handleDirectory(w http.ResponseWriter, r *http.Request, p 
 		s.putDir(p)
 		writeJSON(w, http.StatusOK, map[string]any{})
 	case r.Method == http.MethodDelete:
-		s.deleteNode(w, p, true)
+		if q.Get("permanent") != "0" {
+			s.t.Error("directory deletion must request trash")
+			w.WriteHeader(http.StatusBadRequest)
+		} else if q.Get("directory_only") == "0" {
+			s.trashDirectory(w, p)
+		} else if q.Get("directory_only") == "1" {
+			s.deleteNode(w, p, true)
+		} else {
+			s.t.Error("directory deletion omitted explicit semantics")
+			w.WriteHeader(http.StatusBadRequest)
+		}
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"code": "MethodNotAllowed"})
 	}
@@ -433,7 +449,7 @@ func TestBackendContract(t *testing.T) {
 		"type": "sjtu", "endpoint": sim.server.URL, "library_id": "local-library", "space_id": "local-space",
 		"token_file": token, "state_dir": root + "/state", "ownership_dir": root + "/owners",
 		"lab_writes": "true", "lab_overwrite": "true", "lab_delete": "true", "lab_move": "true",
-		"max_spool": "1G", "max_upload": "128M",
+		"max_spool": "1G", "max_upload": "128M", "lab_purge": "true",
 	}
 	extra := make([]fstests.ExtraConfigItem, 0, len(values))
 	for k, v := range values {

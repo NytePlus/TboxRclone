@@ -23,7 +23,7 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 	if r.Kind == "move" || r.Kind == "dirmove" {
 		return reconcileMove(ctx, s, c, r)
 	}
-	if r.Kind == "copy" {
+	if r.Kind == "copy" || r.Kind == "purge" {
 		_, err := reconcileRemote(ctx, s, c, r)
 		return err
 	}
