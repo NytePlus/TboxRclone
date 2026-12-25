@@ -318,8 +318,8 @@ func TestCopyAsyncTaskAndRecovery(t *testing.T) {
 					}
 					return apiResponse(r, 200, `[{"taskId":`+task+`,`+body+`}]`)
 				}
-				if mode == "wrong CRC" && strings.HasSuffix(r.URL.Path, "/src") {
-					return apiResponse(r, 200, `{"name":"src","type":"file","size":4,"crc64":"18446744073709551615","inode":"local-codex-api-lab/local-contract/src","eTag":"`+src.(*Object).Item.ETag+`"}`)
+				if mode == "wrong CRC" && r.Method == "GET" && writes.Load() == 1 && strings.HasSuffix(r.URL.Path, "/dst") {
+					return apiResponse(r, 200, `{"name":"dst","path":["codex-api-lab","local-contract","dst"],"type":"file","size":4,"crc64":"18446744073709551615","inode":"local-codex-api-lab/local-contract/dst","eTag":"`+src.(*Object).Item.ETag+`"}`)
 				}
 				return next.RoundTrip(r)
 			})

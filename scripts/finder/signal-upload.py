@@ -33,13 +33,13 @@ def snapshot(label, record):
     spool = state / (record['id'] + '.data')
     with spool.open('rb') as stream:
         sha = hashlib.file_digest(stream, 'sha256').hexdigest()
-    clean = {k: record.get(k) for k in ['id', 'state', 'size', 'sha256', 'parts']}
+    clean = {k: record.get(k) for k in ['id', 'state', 'size', 'verify_mode', 'crc64', 'remote_crc64', 'sha256', 'parts']}
     clean.update(unix_seconds=time.time(), spool_bytes=spool.stat().st_size, spool_sha256=sha)
     for key in ['upload_id', 'confirm_key']:
         clean[key + '_sha256'] = hashlib.sha256(record.get(key, '').encode()).hexdigest()
     report[label] = clean
     save_report()
-    assert clean['spool_bytes'] == 9437184 and sha == record['sha256'], 'durable spool mismatch'
+    assert clean['spool_bytes'] == 9437184 and sha == source_sha, 'durable spool mismatch'
 
 stopped = False
 try:
@@ -63,7 +63,11 @@ try:
     path, before = candidates[0]
     source = Path(meta['source_directory']) / meta['filename']
     with source.open('rb') as stream:
-        assert hashlib.file_digest(stream, 'sha256').hexdigest() == before['sha256']
+        source_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+    checksum = 'crc64' if before.get('verify_mode')=='fast' else 'sha256'
+    assert before[checksum]
+    if 'sha256' in before:
+        assert before['sha256'] == source_sha
     live = json.loads(command(['docker', 'inspect', container], capture_output=True).stdout)[0]
     values = dict(x.split('=', 1) for x in live['Config']['Env'] if '=' in x)
     assert live['State']['Running'] and plan['TBOX_LAB_REMOTE'] in live['Config']['Cmd']
@@ -89,7 +93,9 @@ exec go run ./cmd/tbox-state --state-dir "$1" --ownership-dir "$2" --library-id 
     after = json.loads(path.read_text())
     snapshot('after_resume', after)
     assert after['state'] == 'Committed'
-    assert all(before[k] == after[k] for k in ['id', 'upload_id', 'confirm_key', 'sha256'])
+    assert all(before[k] == after[k] for k in ['id', 'upload_id', 'confirm_key', checksum])
+    if checksum=='crc64':
+        assert after['remote_crc64']==before[checksum]
     report['recovery_verified'] = True
 except Exception as exc:
     report['error'] = str(exc)

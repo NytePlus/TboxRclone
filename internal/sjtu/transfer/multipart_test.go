@@ -21,6 +21,8 @@ import (
 )
 
 type remote struct {
+	native                               string
+	reads                                int
 	mu                                   sync.Mutex
 	parts                                map[int][]byte
 	puts                                 map[int]int
@@ -70,6 +72,13 @@ func spoolFixture(t *testing.T, source bool, contents ...[]byte) (*remote, *smh.
 				return
 			}
 			m.parts[n] = b
+			if m.native != "" && m.native != "noPartHeader" {
+				crc := testCRC(b)
+				if m.native == "badPart" {
+					crc = "1"
+				}
+				w.Header().Set("X-Amz-Hash-Crc64ecma", crc)
+			}
 			if m.dropPart && n == 2 {
 				m.dropPart = false
 				conn, _, _ := w.(http.Hijacker).Hijack()
@@ -135,10 +144,29 @@ func spoolFixture(t *testing.T, source bool, contents ...[]byte) (*remote, *smh.
 				w.WriteHeader(400)
 				return
 			}
+			if m.native != "" {
+				var body map[string]string
+				if json.NewDecoder(req.Body).Decode(&body) != nil || body["crc64"] != testCRC(actual) {
+					t.Error("missing or incorrect confirm CRC64")
+				}
+				if m.native == "rejected" {
+					w.WriteHeader(400)
+					io.WriteString(w, `{"code":"BadCrc64"}`)
+					return
+				}
+			}
 			m.published = true
 			if m.dropConfirm {
 				conn, _, _ := w.(http.Hijacker).Hijack()
 				conn.Close()
+				return
+			}
+			if m.native != "" {
+				crc := testCRC(payload)
+				if m.native == "badConfirm" {
+					crc = "1"
+				}
+				json.NewEncoder(w).Encode(map[string]any{"path": []string{"codex-api-lab", "run", "file"}, "size": len(payload), "eTag": "opaque-multipart", "crc64": crc})
 				return
 			}
 			json.NewEncoder(w).Encode(smh.Item{Path: []string{"codex-api-lab", "run", "file"}, Size: smh.Int64(len(payload))})
@@ -147,8 +175,32 @@ func spoolFixture(t *testing.T, source bool, contents ...[]byte) (*remote, *smh.
 				w.WriteHeader(404)
 				return
 			}
-			json.NewEncoder(w).Encode(smh.Item{Type: "file", ETag: "opaque-multipart", Size: smh.Int64(len(payload))})
+			item := smh.Item{Type: "file", ETag: "opaque-multipart", Size: smh.Int64(len(payload))}
+			if m.native != "" && m.native != "probe" && m.native != "missing" {
+				item.CRC64 = smh.Checksum(testCRC(payload))
+			}
+			if m.native == "badInfo" {
+				item.CRC64 = "1"
+			}
+			if m.native == "changed" {
+				item.ETag = "replaced"
+			}
+			json.NewEncoder(w).Encode(item)
 		case req.Method == "GET":
+			m.reads++
+			if m.native != "" {
+				if req.Header.Get("Range") != "bytes=0-0" || req.Header.Get("If-Match") != `"opaque-multipart"` {
+					t.Error("unexpected native content read")
+				}
+				w.Header().Set("ETag", `"opaque-multipart"`)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-0/%d", len(payload)))
+				if m.native != "missing" {
+					w.Header().Set("X-Amz-Hash-Crc64ecma", testCRC(payload))
+				}
+				w.WriteHeader(206)
+				w.Write(payload[:1])
+				return
+			}
 			if m.onContentRead != nil {
 				m.onContentRead()
 			}
@@ -167,6 +219,7 @@ func spoolFixture(t *testing.T, source bool, contents ...[]byte) (*remote, *smh.
 	if e != nil {
 		t.Fatal(e)
 	}
+	s.VerifyMode = journal.VerifyStrict
 	s.WriteRoot = "codex-api-lab/run"
 	var r *journal.Record
 	if source {

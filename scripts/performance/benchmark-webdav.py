@@ -49,7 +49,7 @@ rows = []
 report = {'scope':'code-driven performance experiment; not Finder acceptance', 'source':str(source),
           'size':size,'sha256':sha,'remote_root':remote,'cases':rows,'passed':False}
 tracked = ['internal/sjtu/journal/spool.go','backend/sjtu/object.go',
-           'internal/sjtu/transfer/multipart.go','internal/sjtu/recovery/recovery.go',
+           'internal/sjtu/transfer/multipart.go','internal/sjtu/transfer/pipeline.go','internal/sjtu/recovery/recovery.go',
            'internal/sjtu/smh/verify.go','internal/sjtu/smh/chunk.go','internal/sjtu/defaults/defaults.go',
            'scripts/performance/benchmark-webdav.py','docker-compose.performance.yml']
 (out/'code-identity.json').write_text(json.dumps({
@@ -71,7 +71,7 @@ try:
     for repetition in range(a.repeat):
         for mode in modes:
             name = f'{mode}-{repetition+1}.bin'
-            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=1800)
+            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=15000)
             connection.blocksize = 1 << 20
             begin = time.monotonic()
             try:
@@ -96,7 +96,13 @@ try:
             records = [json.loads(path.read_text()) for path in (ROOT/'.state'/a.run_id).glob('*.json')]
             matches = [r for r in records if r.get('path') == remote+'/'+name]
             row['cloud_matches'] = cloud['files'].get(name) == {'size':size,'sha256':sha}
-            row['committed'] = len(matches)==1 and matches[0]['state']=='Committed' and matches[0]['sha256']==sha
+            record = matches[0] if len(matches)==1 else {}
+            row['committed'] = record.get('state')=='Committed' and record.get('size')==size
+            if record.get('verify_mode')=='fast':
+                row['crc64'] = record.get('crc64')
+                row['committed'] &= bool(row['crc64']) and row['crc64']==record.get('remote_crc64')
+            if record.get('verify_mode')!='fast' or 'sha256' in record:
+                row['committed'] &= record.get('sha256')==sha
             row['passed'] = row['cloud_matches'] and row['committed']
             save()
             if not row['passed']:

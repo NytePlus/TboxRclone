@@ -130,7 +130,7 @@ type uploadSizeKey struct {
 func (f *Fs) UploadSizeLimit() int64 { return int64(f.Opt.MaxUpload) }
 
 // WithUploadSizeHint scopes a declared size to one backend and remote. The
-// spool still rejects both short and excess input before any upload begins.
+// spool still rejects both short and excess input before confirmation.
 func (f *Fs) WithUploadSizeHint(ctx context.Context, remote string, size int64) context.Context {
 	if size < 0 {
 		return ctx
@@ -183,8 +183,8 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 	}
 	defer func() {
 		nextPhase("done")
-		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s", size,
-			durations["staging"], inputTiming.elapsed, inputTiming.calls, durations["preflight"], durations["transfer_verify"], durations["final_info"], time.Since(timingStart))
+		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s verify_mode=%s", size,
+			durations["staging"], inputTiming.elapsed, inputTiming.calls, durations["preflight"], durations["transfer_verify"], durations["final_info"], time.Since(timingStart), s.VerifyMode)
 	}()
 	if o.streamCandidate(size) {
 		nextPhase("preflight")
@@ -194,8 +194,69 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		}
 		nextPhase("staging")
 	}
-	r, e := s.Prepare(ctx, scope, p, inputTiming, size, int64(f.Opt.MaxUpload))
-	if e != nil {
+	preflight := func(r *journal.Record) error {
+		var e error
+		if e = f.bindWriteRoot(s, r); e != nil {
+			return fserrors.NoRetryError(e)
+		}
+
+		phaseBeforePreflight := phase
+		nextPhase("preflight")
+		defer nextPhase(phaseBeforePreflight)
+		if previous, infoErr := f.Client.Info(ctx, p); infoErr == nil {
+			if previous.Type == "dir" {
+				return fs.ErrorIsDir
+			}
+			exact, nameErr := f.exactLeaf(ctx, p, previous)
+			if nameErr != nil {
+				return nameErr
+			}
+			if !exact {
+				// Keep the record create-only so the SMH API's native "ask"
+				// strategy returns its duplicate-name conflict. Do not translate a
+				// case-only collision into the overwrite strategy.
+				r.Overwrite = false
+			} else if !exact {
+				return errors.New("overwrite target missing from parent listing")
+			} else if !f.Opt.LabOverwrite {
+				return errors.New("overwrite requires explicit lab_overwrite and the single-controlled-client contract")
+			} else if previous.ETag == "" {
+				return errors.New("overwrite target has no content validator")
+			} else {
+				r.Overwrite, r.OldETag, r.OldSize = true, previous.ETag, int64(previous.Size)
+				if e = s.Save(r); e != nil {
+					return e
+				}
+			}
+		} else if !smh.IsStatus(infoErr, 404) {
+			return infoErr
+		}
+		parent := path.Dir(o.RemotePath)
+		if parent == "." {
+			parent = ""
+		}
+		if e = f.Mkdir(ctx, parent); e != nil {
+			return e
+		}
+		return nil
+	}
+	var r *journal.Record
+	if transfer.UsePipeline(f.Client, size) && size <= int64(f.Opt.MaxUpload) {
+		nextPhase("transfer_verify")
+		var t transfer.Timing
+		r, e = transfer.Pipeline(ctx, s, f.Client, scope, p, inputTiming, size, int64(f.Opt.MaxUpload), preflight, &t)
+		fs.Infof(o, "pipeline bytes=%d staging=%s whole_hash=%s part_hash=%s upload_bytes=%d upload=%s through_parts=%s precommit=%s confirm=%s remote_bytes=%d remote=%s local_metadata=%s", t.Staged, t.Staging, t.WholeHash, t.PartHash, t.Uploaded, t.Upload, t.ThroughParts, t.Precommit, t.Confirm, t.Readback, t.Remote, t.Local)
+	} else {
+		r, e = s.Prepare(ctx, scope, p, inputTiming, size, int64(f.Opt.MaxUpload))
+		if e == nil {
+			e = preflight(r)
+		}
+		if e == nil {
+			nextPhase("transfer_verify")
+			e = transfer.StartWithRecovery(ctx, s, f.Client, r)
+		}
+	}
+	if r == nil {
 		if errors.Is(e, journal.ErrPending) {
 			return fserrors.NoRetryError(httpStatusError{status: http.StatusLocked, err: e})
 		}
@@ -207,48 +268,10 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		}
 		return fserrors.NoRetryError(e)
 	}
-	if e = f.bindWriteRoot(s, r); e != nil {
-		return fserrors.NoRetryError(e)
-	}
 	fail := func(err error) error {
 		return fserrors.NoRetryError(fmt.Errorf("operation %s (%s), local data retained: %w", r.ID, r.State, err))
 	}
-	nextPhase("preflight")
-	if previous, infoErr := f.Client.Info(ctx, p); infoErr == nil {
-		if previous.Type == "dir" {
-			return fail(fs.ErrorIsDir)
-		}
-		exact, nameErr := f.exactLeaf(ctx, p, previous)
-		if nameErr != nil {
-			return fail(nameErr)
-		}
-		if !exact {
-			// Keep the record create-only so the SMH API's native "ask"
-			// strategy returns its duplicate-name conflict. Do not translate a
-			// case-only collision into the overwrite strategy.
-			r.Overwrite = false
-		} else if !f.Opt.LabOverwrite {
-			return fail(errors.New("overwrite requires explicit lab_overwrite and the single-controlled-client contract"))
-		} else if previous.ETag == "" {
-			return fail(errors.New("overwrite target has no content validator"))
-		} else {
-			r.Overwrite, r.OldETag, r.OldSize = true, previous.ETag, int64(previous.Size)
-			if e = s.Save(r); e != nil {
-				return fail(e)
-			}
-		}
-	} else if !smh.IsStatus(infoErr, 404) {
-		return fail(infoErr)
-	}
-	parent := path.Dir(o.RemotePath)
-	if parent == "." {
-		parent = ""
-	}
-	if e = f.Mkdir(ctx, parent); e != nil {
-		return fail(e)
-	}
-	nextPhase("transfer_verify")
-	if e = transfer.StartWithRecovery(ctx, s, f.Client, r); e != nil {
+	if e != nil {
 		if smh.IsStatus(e, 409) {
 			return fail(errors.Join(os.ErrExist, e))
 		}

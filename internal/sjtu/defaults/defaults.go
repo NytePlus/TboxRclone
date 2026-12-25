@@ -14,9 +14,12 @@ const (
 	ReadChunkSize            int64 = 16 << 20
 	MinReadChunkSize         int64 = 1 << 20
 	MaxReadChunkSize         int64 = 64 << 20
+	VerifyFast                     = "fast"
+	VerifyStrict                   = "strict"
+	VerifyMode                     = VerifyFast
 	VerifyWorkers                  = 4
 	MaxVerifyWorkers               = 8
-	MaxVerifyBufferBytes     int64 = 64 << 20
+	MaxVerifyBufferBytes     int64 = 128 << 20
 	MaxStreamBufferBytes     int64 = 64 << 20
 	SimpleUploadThreshold    int64 = 1 << 20
 	MultipartPartSize        int64 = 4 << 20

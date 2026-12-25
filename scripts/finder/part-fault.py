@@ -109,7 +109,7 @@ with (evidence / 'journal-timeline.jsonl').open('x') as timeline:
             record = json.loads(path.read_text())
             if record.get('path') != meta['remote_root'] + '/' + name:
                 continue
-            clean = {key: record.get(key) for key in ['id', 'state', 'size', 'sha256', 'parts']}
+            clean = {key: record.get(key) for key in ['id', 'state', 'size', 'verify_mode', 'crc64', 'remote_crc64', 'sha256', 'parts']}
             clean['upload_id_sha256'] = hashlib.sha256(record.get('upload_id', '').encode()).hexdigest()
             records.append(clean)
         if records != previous:

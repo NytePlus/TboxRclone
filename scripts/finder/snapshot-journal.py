@@ -18,7 +18,7 @@ for path in sorted(a.state.glob('*.json')):
     record = json.loads(path.read_text())
     if record.get('path') != a.remote_path and not (a.subtree and record.get('path','').startswith(a.remote_path.rstrip('/')+'/')):
         continue
-    clean = {key: record.get(key) for key in ['id', 'state', 'path', 'size', 'sha256', 'part_size', 'parts']}
+    clean = {key: record.get(key) for key in ['id', 'state', 'path', 'size', 'verify_mode', 'crc64', 'remote_crc64', 'sha256', 'part_size', 'parts']}
     # A digest is enough to compare session continuity across observations.
     clean['upload_id_sha256'] = hashlib.sha256(record.get('upload_id', '').encode()).hexdigest()
     spool = a.state / (record['id'] + '.data')

@@ -1,0 +1,691 @@
+{
+  "date": "2026-12-25",
+  "scope": "SJTU SMH isolated create-only multipart. Selected response fields only. No account, URL, session or credentials.",
+  "fixture": "ASCII 123456789 for 9 bytes, otherwise hashlib.shake_256(b\"issue23/native\").digest(2097169)",
+  "crc": "CRC-64/XZ, reflected polynomial 0xc96c5795d7870f42, initial and final XOR 0xffffffffffffffff",
+  "note": "Seven recorded trials. An earlier 9-byte negative trial also returned 400, confirmed=false, cleared uploadId and path 404. Its session was cancelled and checked absent before repeating with error-code capture.",
+  "trials": [
+    {
+      "label": "vector",
+      "size": 9,
+      "crc64": "11051210869376104954",
+      "sha256": "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225",
+      "md5": "25f9e794323b453885f5181f1b624d0b",
+      "parts": [
+        {
+          "size": 9,
+          "crc64": "11051210869376104954",
+          "md5": "25f9e794323b453885f5181f1b624d0b",
+          "headers": {
+            "etag": "\"25f9e794323b453885f5181f1b624d0b\"",
+            "x-amz-hash-crc64ecma": "11051210869376104954"
+          }
+        }
+      ],
+      "mode": "omit",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 200,
+      "confirmed": true,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "confirm": {
+        "eTag": "\"5927c5d64d94a5786f90003aa26d0159-1\"",
+        "crc64": "11051210869376104954"
+      },
+      "confirm_fields": [
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "isOverwritten",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "type",
+        "virusAuditStatus"
+      ],
+      "published": true,
+      "info": {
+        "eTag": "\"5927c5d64d94a5786f90003aa26d0159-1\"",
+        "crc64": "11051210869376104954"
+      },
+      "info_fields": [
+        "authorityButtonList",
+        "authorityList",
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "historySize",
+        "isAuthorized",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "tagList",
+        "type",
+        "userId",
+        "userOrgId",
+        "versionId",
+        "virusAuditStatus"
+      ],
+      "cas_equals_sha256": false,
+      "cas_present": false,
+      "list": {
+        "eTag": "\"5927c5d64d94a5786f90003aa26d0159-1\"",
+        "crc64": "11051210869376104954"
+      },
+      "range_headers": {
+        "etag": "\"5927c5d64d94a5786f90003aa26d0159-1\"",
+        "x-amz-hash-crc64ecma": "11051210869376104954"
+      },
+      "full_headers": {
+        "etag": "\"5927c5d64d94a5786f90003aa26d0159-1\"",
+        "x-amz-hash-crc64ecma": "11051210869376104954"
+      },
+      "readback_match": true,
+      "submitted_crc64": null
+    },
+    {
+      "label": "single",
+      "size": 2097169,
+      "crc64": "17616320594923446707",
+      "sha256": "9afbbe5e66fba62f454a556cbf6291175bb903903c93663c04e5756b008216e4",
+      "md5": "ea13c15cb0554fa40449f0b237800036",
+      "parts": [
+        {
+          "size": 2097169,
+          "crc64": "17616320594923446707",
+          "md5": "ea13c15cb0554fa40449f0b237800036",
+          "headers": {
+            "etag": "\"ea13c15cb0554fa40449f0b237800036\"",
+            "x-amz-hash-crc64ecma": "17616320594923446707"
+          }
+        }
+      ],
+      "mode": "omit",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 200,
+      "confirmed": true,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "confirm": {
+        "eTag": "\"a282f32cbc5ae62bbd1d4d2a49cab4f7-1\"",
+        "crc64": "17616320594923446707"
+      },
+      "confirm_fields": [
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "isOverwritten",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "type",
+        "virusAuditStatus"
+      ],
+      "published": true,
+      "info": {
+        "eTag": "\"a282f32cbc5ae62bbd1d4d2a49cab4f7-1\"",
+        "crc64": "17616320594923446707"
+      },
+      "info_fields": [
+        "authorityButtonList",
+        "authorityList",
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "historySize",
+        "isAuthorized",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "tagList",
+        "type",
+        "userId",
+        "userOrgId",
+        "versionId",
+        "virusAuditStatus"
+      ],
+      "cas_equals_sha256": false,
+      "cas_present": false,
+      "list": {
+        "eTag": "\"a282f32cbc5ae62bbd1d4d2a49cab4f7-1\"",
+        "crc64": "17616320594923446707"
+      },
+      "range_headers": {
+        "etag": "\"a282f32cbc5ae62bbd1d4d2a49cab4f7-1\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "full_headers": {
+        "etag": "\"a282f32cbc5ae62bbd1d4d2a49cab4f7-1\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "readback_match": true,
+      "submitted_crc64": null
+    },
+    {
+      "label": "multi",
+      "size": 2097169,
+      "crc64": "17616320594923446707",
+      "sha256": "9afbbe5e66fba62f454a556cbf6291175bb903903c93663c04e5756b008216e4",
+      "md5": "ea13c15cb0554fa40449f0b237800036",
+      "parts": [
+        {
+          "size": 1048576,
+          "crc64": "6286053602432244001",
+          "md5": "881e85be330789494477b73410403e90",
+          "headers": {
+            "etag": "\"881e85be330789494477b73410403e90\"",
+            "x-amz-hash-crc64ecma": "6286053602432244001"
+          }
+        },
+        {
+          "size": 1048576,
+          "crc64": "15062067276226274680",
+          "md5": "d2ed85a352f32e370d5d0f144b75c602",
+          "headers": {
+            "etag": "\"d2ed85a352f32e370d5d0f144b75c602\"",
+            "x-amz-hash-crc64ecma": "15062067276226274680"
+          }
+        },
+        {
+          "size": 17,
+          "crc64": "17363149795755269221",
+          "md5": "5af931567271a10569d847c1ea0689b5",
+          "headers": {
+            "etag": "\"5af931567271a10569d847c1ea0689b5\"",
+            "x-amz-hash-crc64ecma": "17363149795755269221"
+          }
+        }
+      ],
+      "mode": "omit",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 200,
+      "confirmed": true,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "confirm": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "confirm_fields": [
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "isOverwritten",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "type",
+        "virusAuditStatus"
+      ],
+      "published": true,
+      "info": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "info_fields": [
+        "authorityButtonList",
+        "authorityList",
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "historySize",
+        "isAuthorized",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "tagList",
+        "type",
+        "userId",
+        "userOrgId",
+        "versionId",
+        "virusAuditStatus"
+      ],
+      "cas_equals_sha256": false,
+      "cas_present": false,
+      "list": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "range_headers": {
+        "etag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "full_headers": {
+        "etag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "readback_match": true,
+      "submitted_crc64": null
+    },
+    {
+      "label": "correct",
+      "size": 2097169,
+      "crc64": "17616320594923446707",
+      "sha256": "9afbbe5e66fba62f454a556cbf6291175bb903903c93663c04e5756b008216e4",
+      "md5": "ea13c15cb0554fa40449f0b237800036",
+      "parts": [
+        {
+          "size": 2097152,
+          "crc64": "10174960885503033424",
+          "md5": "7cde4cc55734bf39f0f3d1747190c445",
+          "headers": {
+            "etag": "\"7cde4cc55734bf39f0f3d1747190c445\"",
+            "x-amz-hash-crc64ecma": "10174960885503033424"
+          }
+        },
+        {
+          "size": 17,
+          "crc64": "17363149795755269221",
+          "md5": "5af931567271a10569d847c1ea0689b5",
+          "headers": {
+            "etag": "\"5af931567271a10569d847c1ea0689b5\"",
+            "x-amz-hash-crc64ecma": "17363149795755269221"
+          }
+        }
+      ],
+      "mode": "correct",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 200,
+      "confirmed": true,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "confirm": {
+        "eTag": "\"b66ae9aa002cb35e1ef09faaae448477-2\"",
+        "crc64": "17616320594923446707"
+      },
+      "confirm_fields": [
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "isOverwritten",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "type",
+        "virusAuditStatus"
+      ],
+      "published": true,
+      "info": {
+        "eTag": "\"b66ae9aa002cb35e1ef09faaae448477-2\"",
+        "crc64": "17616320594923446707"
+      },
+      "info_fields": [
+        "authorityButtonList",
+        "authorityList",
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "historySize",
+        "isAuthorized",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "tagList",
+        "type",
+        "userId",
+        "userOrgId",
+        "versionId",
+        "virusAuditStatus"
+      ],
+      "cas_equals_sha256": false,
+      "cas_present": false,
+      "list": {
+        "eTag": "\"b66ae9aa002cb35e1ef09faaae448477-2\"",
+        "crc64": "17616320594923446707"
+      },
+      "range_headers": {
+        "etag": "\"b66ae9aa002cb35e1ef09faaae448477-2\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "full_headers": {
+        "etag": "\"b66ae9aa002cb35e1ef09faaae448477-2\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "readback_match": true,
+      "submitted_crc64": "17616320594923446707"
+    },
+    {
+      "label": "wrong2",
+      "size": 9,
+      "crc64": "11051210869376104954",
+      "sha256": "15e2b0d3c33891ebb0f1ef609ec419420c20e320ce94c65fbc8c3312448eb225",
+      "md5": "25f9e794323b453885f5181f1b624d0b",
+      "parts": [
+        {
+          "size": 9,
+          "crc64": "11051210869376104954",
+          "md5": "25f9e794323b453885f5181f1b624d0b",
+          "headers": {
+            "etag": "\"25f9e794323b453885f5181f1b624d0b\"",
+            "x-amz-hash-crc64ecma": "11051210869376104954"
+          }
+        }
+      ],
+      "mode": "wrong",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 400,
+      "confirmed": false,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "published": false,
+      "upload_id_cleared": true,
+      "error_code": "BadCrc64",
+      "aborted": true,
+      "submitted_crc64": "11051210869376104955"
+    },
+    {
+      "label": "wrongMulti",
+      "size": 2097169,
+      "crc64": "17616320594923446707",
+      "sha256": "9afbbe5e66fba62f454a556cbf6291175bb903903c93663c04e5756b008216e4",
+      "md5": "ea13c15cb0554fa40449f0b237800036",
+      "parts": [
+        {
+          "size": 1048576,
+          "crc64": "6286053602432244001",
+          "md5": "881e85be330789494477b73410403e90",
+          "headers": {
+            "etag": "\"881e85be330789494477b73410403e90\"",
+            "x-amz-hash-crc64ecma": "6286053602432244001"
+          }
+        },
+        {
+          "size": 1048576,
+          "crc64": "15062067276226274680",
+          "md5": "d2ed85a352f32e370d5d0f144b75c602",
+          "headers": {
+            "etag": "\"d2ed85a352f32e370d5d0f144b75c602\"",
+            "x-amz-hash-crc64ecma": "15062067276226274680"
+          }
+        },
+        {
+          "size": 17,
+          "crc64": "17363149795755269221",
+          "md5": "5af931567271a10569d847c1ea0689b5",
+          "headers": {
+            "etag": "\"5af931567271a10569d847c1ea0689b5\"",
+            "x-amz-hash-crc64ecma": "17363149795755269221"
+          }
+        }
+      ],
+      "mode": "wrong",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 400,
+      "confirmed": false,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "published": false,
+      "upload_id_cleared": true,
+      "error_code": "BadCrc64",
+      "aborted": true,
+      "submitted_crc64": "17616320594923446706"
+    },
+    {
+      "label": "positiveMulti",
+      "size": 2097169,
+      "crc64": "17616320594923446707",
+      "sha256": "9afbbe5e66fba62f454a556cbf6291175bb903903c93663c04e5756b008216e4",
+      "md5": "ea13c15cb0554fa40449f0b237800036",
+      "parts": [
+        {
+          "size": 1048576,
+          "crc64": "6286053602432244001",
+          "md5": "881e85be330789494477b73410403e90",
+          "headers": {
+            "etag": "\"881e85be330789494477b73410403e90\"",
+            "x-amz-hash-crc64ecma": "6286053602432244001"
+          }
+        },
+        {
+          "size": 1048576,
+          "crc64": "15062067276226274680",
+          "md5": "d2ed85a352f32e370d5d0f144b75c602",
+          "headers": {
+            "etag": "\"d2ed85a352f32e370d5d0f144b75c602\"",
+            "x-amz-hash-crc64ecma": "15062067276226274680"
+          }
+        },
+        {
+          "size": 17,
+          "crc64": "17363149795755269221",
+          "md5": "5af931567271a10569d847c1ea0689b5",
+          "headers": {
+            "etag": "\"5af931567271a10569d847c1ea0689b5\"",
+            "x-amz-hash-crc64ecma": "17363149795755269221"
+          }
+        }
+      ],
+      "mode": "correct",
+      "part_fields": [
+        "ETag",
+        "LastModified",
+        "PartNumber",
+        "Size"
+      ],
+      "confirm_status": 200,
+      "confirmed": true,
+      "status_fields": [
+        "availableDomainNum",
+        "confirmed",
+        "conflictResolutionStrategy",
+        "creationTime",
+        "force",
+        "path",
+        "type",
+        "uploadId"
+      ],
+      "confirm": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "confirm_fields": [
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "isOverwritten",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "type",
+        "virusAuditStatus"
+      ],
+      "published": true,
+      "info": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "info_fields": [
+        "authorityButtonList",
+        "authorityList",
+        "contentType",
+        "crc64",
+        "creationTime",
+        "eTag",
+        "fileType",
+        "historySize",
+        "isAuthorized",
+        "metaData",
+        "modificationTime",
+        "name",
+        "path",
+        "previewAsIcon",
+        "previewByCI",
+        "previewByDoc",
+        "sensitiveWordAuditStatus",
+        "size",
+        "tagList",
+        "type",
+        "userId",
+        "userOrgId",
+        "versionId",
+        "virusAuditStatus"
+      ],
+      "cas_equals_sha256": false,
+      "cas_present": false,
+      "list": {
+        "eTag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "crc64": "17616320594923446707"
+      },
+      "range_headers": {
+        "etag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "full_headers": {
+        "etag": "\"da414a833fd5dc884fc2e38b480cf90f-3\"",
+        "x-amz-hash-crc64ecma": "17616320594923446707"
+      },
+      "readback_match": true,
+      "submitted_crc64": "17616320594923446707"
+    }
+  ]
+}

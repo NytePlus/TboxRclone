@@ -52,7 +52,8 @@ func init() {
 			{Name: "upload_mode", Default: defaults.UploadMode, Advanced: true, Help: "durable keeps a recoverable spool. For new files of known positive size, multipart streams bounded chunks and simple streams up to 1 MiB. Other inputs keep the durable path. Streaming may require the caller to resend the whole file."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
 			{Name: "read_chunk_size", Default: fs.SizeSuffix(defaults.ReadChunkSize), Advanced: true, Help: "Maximum bytes per cloud content request, including verification (1-64 MiB)."},
-			{Name: "verify_concurrency", Default: defaults.VerifyWorkers, Advanced: true, Help: "Parallel ranges per full-file verification (1-8), limited to 64 MiB of buffered payload per file."},
+			{Name: "verify_mode", Default: defaults.VerifyMode, Help: "Upload verification: fast (native CRC64) or strict (full SHA-256 readback)."},
+			{Name: "verify_concurrency", Default: defaults.VerifyWorkers, Advanced: true, Help: "Parallel ranges per full-file verification (1-8), limited to 128 MiB of buffered payload per file."},
 			{Name: "read_retries", Default: defaults.ReadRetries, Advanced: true, Help: "Retries for transport failures on read-only SMH requests."},
 			{Name: "read_retry_delay", Default: fs.Duration(defaults.ReadRetryDelay), Advanced: true, Help: "Base linear delay between read-only transport retries."},
 			{Name: "transfer_retries", Default: defaults.TransferRetries, Advanced: true, Help: "Recovery attempts after transient multipart failures; confirmations are never replayed."},
@@ -85,6 +86,7 @@ type Options struct {
 	UploadMode           string               `config:"upload_mode"`
 	RequestTimeout       fs.Duration          `config:"request_timeout"`
 	ReadChunkSize        fs.SizeSuffix        `config:"read_chunk_size"`
+	VerifyMode           string               `config:"verify_mode"`
 	VerifyConcurrency    int                  `config:"verify_concurrency"`
 	ReadRetries          int                  `config:"read_retries"`
 	ReadRetryDelay       fs.Duration          `config:"read_retry_delay"`
@@ -114,7 +116,7 @@ type Object struct {
 
 // NewFs creates a backend. Destructive capabilities remain disabled until validated.
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
-	opt := Options{Enc: DefaultEncoding, Endpoint: defaults.Endpoint, MaxUpload: fs.SizeSuffix(defaults.MaxUploadBytes), MaxSpool: fs.SizeSuffix(defaults.MaxSpoolBytes), Organization: defaults.OrganizationID, UploadMode: defaults.UploadMode,
+	opt := Options{VerifyMode: defaults.VerifyMode, Enc: DefaultEncoding, Endpoint: defaults.Endpoint, MaxUpload: fs.SizeSuffix(defaults.MaxUploadBytes), MaxSpool: fs.SizeSuffix(defaults.MaxSpoolBytes), Organization: defaults.OrganizationID, UploadMode: defaults.UploadMode,
 		RequestTimeout: fs.Duration(defaults.RequestTimeout), ReadRetries: defaults.ReadRetries, ReadRetryDelay: fs.Duration(defaults.ReadRetryDelay),
 		ReadChunkSize: fs.SizeSuffix(defaults.ReadChunkSize), VerifyConcurrency: defaults.VerifyWorkers,
 		TransferRetries: defaults.TransferRetries, TransferRetryDelay: fs.Duration(defaults.TransferRetryDelay), MultipartPartSize: fs.SizeSuffix(defaults.MultipartPartSize),
@@ -129,6 +131,9 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	case "durable", "simple", "multipart":
 	default:
 		return nil, errors.New("upload_mode must be durable, simple or multipart")
+	}
+	if !journal.ValidMode(opt.VerifyMode) {
+		return nil, errors.New("verify_mode must be fast or strict")
 	}
 	root = strings.Trim(root, "/")
 	if err := validateStandardPath(root, opt.Enc); err != nil {
@@ -362,8 +367,8 @@ func (f *Fs) Mkdir(ctx context.Context, dir string) error {
 	return f.mkdirCloudPath(ctx, p)
 }
 
-// mkdirCloudPath accepts an already encoded cloud path.
-func (f *Fs) mkdirCloudPath(ctx context.Context, p string) error {
+// mkdirCloudPathOnce accepts an already encoded cloud path.
+func (f *Fs) mkdirCloudPathOnce(ctx context.Context, p string) error {
 	if p == "" || p == "." {
 		return nil
 	}

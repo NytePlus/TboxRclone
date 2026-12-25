@@ -13,6 +13,13 @@ import (
 
 // openContent verifies the range and captured ETag for a single HTTP request.
 func (c *Client) openContent(ctx context.Context, p string, item Item, start, length int64) (io.ReadCloser, error) {
+	body, err := c.openChecked(ctx, p, item, start, length)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+func (c *Client) openChecked(ctx context.Context, p string, item Item, start, length int64) (*checkedReader, error) {
 	if start < 0 || length < -1 {
 		return nil, ErrProtocol
 	}
@@ -72,7 +79,7 @@ func (c *Client) openContent(ctx context.Context, p string, item Item, start, le
 			return nil, safeTransportError(ctx, err)
 		}
 	}
-	fail := func(e error) (io.ReadCloser, error) { resp.Body.Close(); return nil, e }
+	fail := func(e error) (*checkedReader, error) { resp.Body.Close(); return nil, e }
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fail(&Error{Status: resp.StatusCode})
 	}
@@ -91,10 +98,11 @@ func (c *Client) openContent(ctx context.Context, p string, item Item, start, le
 	if resp.ContentLength >= 0 && resp.ContentLength != expected {
 		return fail(errors.New("incorrect content length"))
 	}
-	return &checkedReader{ReadCloser: resp.Body, left: expected}, nil
+	return &checkedReader{ReadCloser: resp.Body, left: expected, crc: resp.Header.Get("X-Amz-Hash-Crc64ecma")}, nil
 }
 
 type checkedReader struct {
+	crc string
 	io.ReadCloser
 	left int64
 	done bool
@@ -136,18 +144,18 @@ func (c *Client) PutData(ctx context.Context, u Upload, r io.Reader, size int64)
 	return err
 }
 
-func (c *Client) putData(ctx context.Context, u Upload, r io.Reader, size int64) (string, error) {
+func (c *Client) putData(ctx context.Context, u Upload, r io.Reader, size int64) (PartReceipt, error) {
 	endpoint := u.Domain
 	if !strings.Contains(endpoint, "://") {
 		endpoint = "https://" + endpoint
 	}
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.Path != "" || !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") {
-		return "", errors.New("invalid signed upload endpoint")
+		return PartReceipt{}, errors.New("invalid signed upload endpoint")
 	}
 	req, err := http.NewRequestWithContext(ctx, "PUT", endpoint+u.Path, r)
 	if err != nil {
-		return "", ErrProtocol
+		return PartReceipt{}, ErrProtocol
 	}
 	req.ContentLength = size
 	if size == 0 {
@@ -163,18 +171,18 @@ func (c *Client) putData(ctx context.Context, u Upload, r io.Reader, size int64)
 	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", safeTransportError(ctx, err)
+		return PartReceipt{}, safeTransportError(ctx, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent {
 		e := &Error{Status: resp.StatusCode}
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return "", errors.Join(ErrSignedUploadAuthorization, e)
+			return PartReceipt{}, errors.Join(ErrSignedUploadAuthorization, e)
 		}
-		return "", e
+		return PartReceipt{}, e
 	}
 	_, err = io.Copy(io.Discard, io.LimitReader(resp.Body, 65536))
-	return resp.Header.Get("ETag"), err
+	return PartReceipt{ETag: resp.Header.Get("ETag"), CRC64: resp.Header.Get("X-Amz-Hash-Crc64ecma")}, err
 }
 
 // Reauthentication is deferred to the next caller; never replay the failed request.
@@ -182,4 +190,32 @@ func (c *Client) rejectExpiredToken(req *http.Request, resp *http.Response) {
 	if (resp.StatusCode == 401 || resp.StatusCode == 403) && c.invalidateToken != nil {
 		c.invalidateToken(req.URL.Query().Get("access_token"))
 	}
+}
+
+// ObjectCRC64 only probes the first byte when Info omitted the native checksum.
+// openContent pins the version and enforces response length and Content-Range.
+func (c *Client) ObjectCRC64(ctx context.Context, path string, item Item) (string, error) {
+	if item.ETag == "" || strings.HasPrefix(item.ETag, "W/") {
+		return "", errors.New("missing strong content validator")
+	}
+	if item.CRC64 != "" {
+		return string(item.CRC64), nil
+	}
+	length := int64(1)
+	if item.Size == 0 {
+		length = -1
+	}
+	body, err := c.openChecked(ctx, path, item, 0, length)
+	if err != nil {
+		return "", err
+	}
+	_, err = io.Copy(io.Discard, body)
+	if err = errors.Join(err, body.Close()); err != nil {
+		return "", err
+	}
+	crc := body.crc
+	if crc == "" {
+		return "", errors.New("missing native CRC64")
+	}
+	return crc, nil
 }

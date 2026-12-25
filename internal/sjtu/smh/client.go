@@ -241,7 +241,7 @@ func readErrorCode(body io.Reader) string {
 		return ""
 	}
 	for _, r := range envelope.Code {
-		if r < 'A' || r > 'Z' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
 			return ""
 		}
 	}

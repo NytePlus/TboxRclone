@@ -45,28 +45,41 @@ func (c *Client) verifyRanges(parent context.Context, p string, item Item, chunk
 	if workers <= 0 {
 		workers = defaults.VerifyWorkers
 	}
-	window := min(int64(workers), int64(defaults.MaxVerifyWorkers), defaults.MaxVerifyBufferBytes/chunk, count)
+	// Separate request concurrency from the reorder window. Workers can
+	// refill ahead of a delayed range, but only the hash consumer frees slots.
+	workers = min(workers, defaults.MaxVerifyWorkers)
+	window := min(int64(2*workers), defaults.MaxVerifyBufferBytes/chunk, count)
 	type slot struct {
 		ready chan struct{}
 		data  *bytes.Buffer
 	}
 	slots := make([]slot, window)
-	// Reuse a slot only after its previous contents have been hashed. Even a
-	// stalled first range cannot cause unbounded read-ahead or buffer growth.
-	fetch := func(s *slot, index int64) {
-		start := index * chunk
-		length := min(chunk, int64(item.Size)-start)
-		s.ready = make(chan struct{})
+	jobs := make(chan int64, window)
+	for i := range slots {
+		slots[i] = slot{make(chan struct{}, 1), bytes.NewBuffer(make([]byte, 0, chunk+bytes.MinRead))}
+		jobs <- int64(i)
+	}
+	for range min(workers, len(slots)) {
 		wg.Go(func() {
-			defer close(s.ready)
-			if err := c.fetchRange(ctx, p, item, start, length, s.data); err != nil {
-				cancel(err)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case index := <-jobs:
+					if ctx.Err() != nil {
+						return
+					}
+					s := &slots[index%window]
+					start := index * chunk
+					length := min(chunk, int64(item.Size)-start)
+					if err := c.fetchRange(ctx, p, item, start, length, s.data); err != nil {
+						cancel(err)
+						return
+					}
+					s.ready <- struct{}{}
+				}
 			}
 		})
-	}
-	for i := range slots {
-		slots[i].data = bytes.NewBuffer(make([]byte, 0, chunk+bytes.MinRead))
-		fetch(&slots[i], int64(i))
 	}
 	for i := int64(0); i < count; i++ {
 		s := &slots[i%window]
@@ -81,8 +94,8 @@ func (c *Client) verifyRanges(parent context.Context, p string, item Item, chunk
 		if _, err := s.data.WriteTo(dst); err != nil {
 			return err
 		}
-		if i < count-window {
-			fetch(s, i+window)
+		if i+window < count {
+			jobs <- i + window
 		}
 	}
 	return nil

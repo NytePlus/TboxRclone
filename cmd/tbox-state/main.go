@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
@@ -58,10 +59,11 @@ func run() error {
 	if *prune != "" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		start := time.Now()
 		if e := s.PruneCommitted(ctx, *prune); e != nil {
 			return e
 		}
-		fmt.Printf("%s committed spool released; journal receipt retained\n", *prune)
+		fmt.Printf("%s committed spool released; journal receipt retained (cleanup=%s)\n", *prune, time.Since(start))
 		return nil
 	}
 	records, e := s.Records()
@@ -70,13 +72,13 @@ func run() error {
 	}
 	if actions == 0 {
 		type summary struct {
-			ID, State, Path, SHA256, Kind, SourcePath string
-			Size                                      int64
-			SpoolReleased                             bool
+			ID, State, Path, SHA256, CRC64, VerifyMode, Kind, SourcePath string
+			Size                                                         int64
+			SpoolReleased                                                bool
 		}
 		out := []summary{}
 		for _, r := range records {
-			out = append(out, summary{ID: r.ID, State: r.State, Path: r.Path, SHA256: r.SHA256, Kind: r.Kind, SourcePath: r.SourcePath, Size: r.Size, SpoolReleased: r.SpoolReleased})
+			out = append(out, summary{ID: r.ID, State: r.State, Path: r.Path, SHA256: r.SHA256, CRC64: r.CRC64, VerifyMode: r.VerifyMode, Kind: r.Kind, SourcePath: r.SourcePath, Size: r.Size, SpoolReleased: r.SpoolReleased})
 		}
 		return json.NewEncoder(os.Stdout).Encode(out)
 	}
