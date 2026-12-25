@@ -6,19 +6,6 @@ import (
 	"path/filepath"
 )
 
-// SyncDir persists directory changes and reports sync or close failures.
-func SyncDir(dir string) error {
-	f, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	err = f.Sync()
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	return err
-}
-
 // WriteSyncClose closes f even if writing or syncing fails, preserving the first error.
 func WriteSyncClose(f *os.File, data []byte) error {
 	_, err := f.Write(data)
@@ -44,7 +31,7 @@ func Replace(target, pattern string, data []byte, syncDir func(string) error) er
 	if err = WriteSyncClose(f, data); err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), target); err != nil {
+	if err = publish(f.Name(), target); err != nil {
 		return err
 	}
 	return syncDir(dir)

@@ -211,7 +211,7 @@ func TestTokenRejectsInvalidLeaseAndPrivateFile(t *testing.T) {
 	}
 	c := clientAt(t, func(w http.ResponseWriter, r *http.Request) { t.Error("unsafe credential file reached network") })
 	name := userFile(t)
-	if e := os.Chmod(name, 0644); e != nil {
+	if e := makePublic(name); e != nil {
 		t.Fatal(e)
 	}
 	if e := c.UseUserToken(name, "1"); e != nil {

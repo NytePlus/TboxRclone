@@ -47,3 +47,36 @@ func TestReplaceRenameFailureCleansTemp(t *testing.T) {
 		t.Fatalf("temporary file leaked: %v %v", entries, err)
 	}
 }
+
+func TestConcurrentPublication(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "record")
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			results <- Replace(target, ".record-", []byte(value), SyncDir)
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	b, err := os.ReadFile(target)
+	if err != nil || (string(b) != "first" && string(b) != "second") {
+		t.Fatal("partial publication", string(b), err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatal("publication debris", entries, err)
+	}
+}
+
+func TestSyncDirRejectsMissingDirectory(t *testing.T) {
+	if err := SyncDir(filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Fatal("missing directory accepted")
+	}
+}

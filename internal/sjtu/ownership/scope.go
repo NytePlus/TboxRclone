@@ -4,10 +4,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/nyte/TboxRclone/internal/durablefile"
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 // ClaimScope binds a cloud space to one state directory in a shared ownership
@@ -43,14 +45,19 @@ func ClaimScope(registry, state, scope string) error {
 	// fsync may leave a partial binding: fail closed rather than adopt a new store.
 	f, err := os.OpenFile(binding, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
-		st, e := os.Lstat(binding)
+		reader, e := localfile.OpenRead(binding)
 		if e != nil {
 			return e
 		}
-		if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		defer reader.Close()
+		st, e := reader.Stat()
+		if e != nil {
+			return e
+		}
+		if !st.Mode().IsRegular() || !localfile.Private(reader, st) {
 			return errors.New("ownership binding must be a private regular file")
 		}
-		data, e := os.ReadFile(binding)
+		data, e := io.ReadAll(reader)
 		if e != nil {
 			return e
 		}

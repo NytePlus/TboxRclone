@@ -6,11 +6,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nyte/TboxRclone/internal/sjtu/ownership"
 	"github.com/rclone/rclone/fs/config/configmap"
 )
 
 func TestRuntimePolicyComesFromBackendConfig(t *testing.T) {
-	dir := t.TempDir()
+	dir := ownership.TestDir(t)
 	fsys, err := NewFs(context.Background(), "configured", "", configmap.Simple{
 		"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"),
 		"state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"),
@@ -41,7 +42,7 @@ func TestRuntimePolicyRejectsUnsafeRanges(t *testing.T) {
 		"multipart_concurrency": "33", "multipart_batch_size": "51", "max_active_mutations": "65",
 	} {
 		t.Run(key, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := ownership.TestDir(t)
 			values := configmap.Simple{
 				"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"),
 				"state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"), key: value,
