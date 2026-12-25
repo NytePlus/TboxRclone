@@ -40,10 +40,9 @@ jobs:
           tar -xzf "dist/$dir.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$dir/tboxrclone" version | grep -F "TboxRclone-$GITHUB_REF_NAME"
           "$RUNNER_TEMP/$dir/tbox-state" -help
-          "$RUNNER_TEMP/$dir/tboxrclone" help backends > "$RUNNER_TEMP/backends"
-          for backend in sjtu sftp s3 crypt; do
-            grep -E "^[[:space:]]+$backend[[:space:]]" "$RUNNER_TEMP/backends"
-          done
+          bash scripts/ci/full-cli-smoke.sh "$RUNNER_TEMP/$dir/tboxrclone"
+          python scripts/ci/remote_edges.py "$RUNNER_TEMP/$dir/tboxrclone"
+          python scripts/ci/remote_edges.py "$RUNNER_TEMP/$dir/tboxrclone" --webdav-only
           TBOX_BINARY="$RUNNER_TEMP/$dir/tboxrclone" go test -race -count=1 scripts/ci/testdata/remotes_test.go
           (cd third_party/rclone && go build -o "$RUNNER_TEMP/davclient" ../../scripts/ci/testdata/davclient.go)
           python scripts/ci/webdav_smoke.py "$RUNNER_TEMP/$dir/tboxrclone" "$RUNNER_TEMP/davclient"

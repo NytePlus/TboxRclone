@@ -38,6 +38,8 @@ func (onboardingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			item := `{"name":"file","type":"file","size":5,"eTag":"v1","path":["file"]}`
 			if strings.HasSuffix(r.URL.Path, "/file") {
 				body = item
+			} else if r.URL.Query().Get("info") == "1" {
+				body = `{"type":"dir","name":"lab","path":["lab"]}`
 			} else {
 				body = `{"contents":[` + item + `],"nextMarker":""}`
 			}
@@ -47,6 +49,8 @@ func (onboardingTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 			return nil, errors.New("unexpected read")
 		}
 	default:
+		// Distinguish a rejected HTTP mutation from a local policy refusal.
+		os.Stderr.WriteString("unexpected transport request\n")
 		return nil, errors.New("unexpected request")
 	}
 	h := make(http.Header)
@@ -74,6 +78,7 @@ func TestOnboardingCLI(t *testing.T) {
 	}
 	write(file, "fake-user-only")
 	write(conf, "")
+	var output string
 	run := func(input string, success bool, args ...string) string {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -94,6 +99,7 @@ func TestOnboardingCLI(t *testing.T) {
 		if (err == nil) != success || ctx.Err() != nil {
 			t.Fatalf("%s: unexpected exit %v: %s", args[0], err, out)
 		}
+		output = string(out)
 		return string(data)
 	}
 	data := run("n\ncloud\nsjtu\n"+file+"\n\nn\ny\nq\n", true, "config")
@@ -114,6 +120,23 @@ func TestOnboardingCLI(t *testing.T) {
 	if b, err := os.ReadFile(dst); err != nil || string(b) != "bytes" {
 		t.Fatal("round trip failed")
 	}
+	// Exercise destructive CLI paths against synthetic data only. Require
+	// the backend refusal, not just a non-zero exit from command parsing.
+	deny := func(reason string, args ...string) {
+		t.Helper()
+		run("", false, args...)
+		if !strings.Contains(output, reason) || strings.Contains(output, "unexpected transport request") {
+			t.Fatalf("%s did not report %q: %s", args[0], reason, output)
+		}
+	}
+	deny("permission denied", "deletefile", "cloud:file")
+	empty := filepath.Join(dir, "empty")
+	if err := os.Mkdir(empty, 0700); err != nil {
+		t.Fatal(err)
+	}
+	deny("permission denied", "sync", empty, "cloud:")
+	deny("recursive deletion requires", "purge", "cloud:lab", "--sjtu-lab-writes", "--sjtu-lab-delete")
+	deny("cannot purge the write root", "purge", "cloud:lab", "--sjtu-lab-writes", "--sjtu-lab-delete", "--sjtu-lab-purge")
 	run("", false, "config", "create", "wrong", "sjtu", "user_token_file", file, "library_id", "other")
 	write(file, "fake-rotated-only")
 	run("", false, "about", "cloud:")

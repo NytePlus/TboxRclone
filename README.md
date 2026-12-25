@@ -1,6 +1,10 @@
 # TboxRclone
 
-TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接运行原生 WebDAV 服务并使用系统文件管理器挂载，日常使用可独立于 Docker。
+TboxRclone 是内置交大云盘实验性后端的完整定制版 rclone。它注册固定上游版本在当前平台和构建选项下提供的全部后端与命令。运行 `tboxrclone help backends` 和 `tboxrclone help` 查看实际列表。
+
+**升级请使用本项目发布包或重新构建。** 定制版阻止 `selfupdate` 原地覆盖。其 `--check` 查询的是上游 rclone，`--output` 只能将不含 SJTU 的官方程序另存为新文件。
+
+macOS 用户可以直接运行原生 WebDAV 服务并使用系统文件管理器挂载，日常使用可独立于 Docker。
 
 想在 Linux 或 macOS 上直接拉取数据、上传新版本，可参考[不挂载，直接复制并核对文件](docs/verified-copies.md)。**同名等长的修改可能被默认复制跳过**，重要数据请按内容核对。
 
@@ -8,7 +12,7 @@ TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接
 
 ## 首次使用
 
-[预览包安装、SHA-256 校验、交互配置与实验室服务器互传](docs/onboarding.md)涵盖 macOS 和 Linux 的 amd64、arm64。压缩包内可直接阅读 onboarding.md。优先使用官方 rclone 连接本地 WebDAV，也可用项目版直接复制。以下保留源码构建和显式配置方法。
+[预览包安装、SHA-256 校验、交互配置与实验室服务器互传](docs/onboarding.md)涵盖 macOS 和 Linux 的 amd64、arm64。压缩包内可直接阅读 onboarding.md。可直接用项目版在不同后端间复制，也可用官方 rclone 连接本地 WebDAV。以下保留源码构建和显式配置方法。
 
 ## 构建 macOS 版本
 
