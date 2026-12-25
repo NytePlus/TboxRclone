@@ -27,28 +27,28 @@ import (
 const DefaultEncoding = encoder.Display | encoder.EncodeWin | encoder.EncodeBackSlash | encoder.EncodeInvalidUtf8
 
 func init() {
-	fs.Register(&fs.RegInfo{Name: "sjtu", Description: "SJTU cloud drive (experimental)", NewFs: NewFs,
+	fs.Register(&fs.RegInfo{Name: "sjtu", Description: "SJTU cloud drive (experimental)", NewFs: NewFs, Config: configure,
 		Overview: &overview.BackendConfig{
 			Backend: "sjtu", Name: "SJTU cloud drive (experimental)",
 			IntegrationTests: "Incomplete; destructive operations disabled",
 			DataIntegrity:    "Experimental; conditional overwrite not established",
 		}, Options: []fs.Option{
 			{Name: "encoding", Default: DefaultEncoding, Advanced: true, Help: "Reversible cloud filename encoding. Keep fixed for an existing managed root."},
-			{Name: "endpoint", Default: defaults.Endpoint, Help: "SMH HTTPS origin."},
-			{Name: "library_id", Required: true, Help: "Library ID from personal space credentials."},
-			{Name: "space_id", Required: true, Help: "Space ID from personal space credentials."},
-			{Name: "token_file", Help: "Absolute path to a private access token file; reread on each request."},
-			{Name: "user_token_file", Help: "Private UserToken file for automatic personal-space token refresh; takes precedence over token_file."},
-			{Name: "organization_id", Default: defaults.OrganizationID, Help: "Organization ID for personal-space token refresh."},
-			{Name: "state_dir", Required: true, Help: "Absolute path to a private durable upload journal directory."},
-			{Name: "ownership_dir", Help: "Shared private cloud-space ownership registry; defaults to the user configuration directory. All service and recovery processes must share it."},
-			{Name: "lab_writes", Default: false, Help: "Enable experimental create-only writes below the explicitly configured remote root; not a release safety guarantee."},
-			{Name: "lab_overwrite", Default: false, Help: "Experimental sequential overwrite under the single-controlled-client contract; requires lab_writes. No external writers allowed."},
-			{Name: "lab_move", Default: false, Help: "Experimental journaled file and directory moves under the single-controlled-client contract; requires lab_writes."},
-			{Name: "lab_delete", Default: false, Help: "Experimental trash deletion under the single-controlled-client contract; requires lab_writes."},
-			{Name: "lab_purge", Default: false, Help: "Enable explicit recursive directory trash after verifying the library keeps recycled items. Requires lab_writes and lab_delete. Never enable on a library without retention."},
-			{Name: "max_spool", Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
-			{Name: "max_upload", Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload or complete directory-move tar backup."},
+			{Name: "endpoint", Advanced: true, Default: defaults.Endpoint, Help: "SMH HTTPS origin."},
+			{Name: "library_id", Advanced: true, Help: "Library ID from personal space credentials."},
+			{Name: "space_id", Advanced: true, Help: "Space ID from personal space credentials."},
+			{Name: "token_file", Advanced: true, Help: "Absolute path to a private access token file; reread on each request."},
+			{Name: "user_token_file", Help: "Absolute path only (never paste a token). Private UserToken file for automatic personal-space token refresh; takes precedence over token_file."},
+			{Name: "organization_id", Advanced: true, Default: defaults.OrganizationID, Help: "Organization ID for personal-space token refresh."},
+			{Name: "state_dir", Help: "Absolute path to a private durable upload journal directory. Leave blank for per-space storage under the user configuration directory."},
+			{Name: "ownership_dir", Advanced: true, Help: "Shared private cloud-space ownership registry; defaults to the user configuration directory. All service and recovery processes must share it."},
+			{Name: "lab_writes", Advanced: true, Default: false, Help: "Enable experimental create-only writes below the explicitly configured remote root; not a release safety guarantee."},
+			{Name: "lab_overwrite", Advanced: true, Default: false, Help: "Experimental sequential overwrite under the single-controlled-client contract; requires lab_writes. No external writers allowed."},
+			{Name: "lab_move", Advanced: true, Default: false, Help: "Experimental journaled file and directory moves under the single-controlled-client contract; requires lab_writes."},
+			{Name: "lab_delete", Advanced: true, Default: false, Help: "Experimental trash deletion under the single-controlled-client contract; requires lab_writes."},
+			{Name: "lab_purge", Advanced: true, Default: false, Help: "Enable explicit recursive directory trash after verifying the library keeps recycled items. Requires lab_writes and lab_delete. Never enable on a library without retention."},
+			{Name: "max_spool", Advanced: true, Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
+			{Name: "max_upload", Advanced: true, Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload or complete directory-move tar backup."},
 			{Name: "upload_mode", Default: defaults.UploadMode, Advanced: true, Help: "durable keeps a recoverable spool. For new files of known positive size, multipart streams bounded chunks and simple streams up to 1 MiB. Other inputs keep the durable path. Streaming may require the caller to resend the whole file."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
 			{Name: "read_chunk_size", Default: fs.SizeSuffix(defaults.ReadChunkSize), Advanced: true, Help: "Maximum bytes per cloud content request, including verification (1-64 MiB)."},
@@ -170,7 +170,11 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	}
 	// Hold for the process lifetime, not an individual Fs: VFS handles and
 	// rclone shutdown callbacks may outlive that object's cached lifetime.
-	if err = ownership.ClaimScope(opt.OwnershipDir, opt.StateDir, c.Endpoint+"/"+c.Library+"/"+c.Space); err != nil {
+	scope := c.Endpoint + "/" + c.Library + "/" + c.Space
+	if opt.StateDir, err = statePath(opt.StateDir, scope); err != nil {
+		return nil, err
+	}
+	if err = ownership.ClaimScope(opt.OwnershipDir, opt.StateDir, scope); err != nil {
 		return nil, err
 	}
 	f := &Fs{BackendName: name, BackendRoot: root, Opt: opt, Client: c}
