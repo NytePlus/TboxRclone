@@ -2,8 +2,6 @@ package journal
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -13,7 +11,7 @@ import (
 )
 
 // SourceIdentity is persisted in the journal, never the source's content.
-// Size and SHA-256 live in the enclosing Record, shared with remote verification.
+// Size and checksums live in the enclosing Record, shared with remote verification.
 type SourceIdentity struct {
 	Path   string    `json:"path"`
 	Device uint64    `json:"device"`
@@ -72,8 +70,18 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 	if err = reader.validate(); err != nil {
 		return err
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, &contextReader{ctx, io.NewSectionReader(reader, 0, r.Size)})
+	in := &contextReader{ctx, io.NewSectionReader(reader, 0, r.Size)}
+	var n int64
+	if r.VerifyMode == VerifyFast {
+		n, err = s.prepareCRC(r, in, io.Discard)
+		if err == nil {
+			r.CRC64, err = r.mergedCRC()
+		}
+	} else {
+		h := NewDigest(r.VerifyMode)
+		n, err = io.Copy(h, in)
+		r.SHA256 = h.SHA256()
+	}
 	if err != nil {
 		return err
 	}
@@ -83,7 +91,7 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 	if err = reader.validate(); err != nil {
 		return err
 	}
-	r.SHA256 = hex.EncodeToString(h.Sum(nil))
+
 	// A second validated pass also checks the recorded digest before publication.
 	verified, err := sp.Open(s, r)
 	if err != nil {
@@ -108,13 +116,8 @@ func (SourceFileSpool) Open(_ *Store, r *Record) (SpoolReader, error) {
 	if err = reader.validate(); err != nil {
 		return fail(err)
 	}
-	h := sha256.New()
-	n, err := io.Copy(h, io.NewSectionReader(reader, 0, r.Size))
-	if err != nil {
+	if err = r.verifyPayload(io.NewSectionReader(reader, 0, r.Size)); err != nil {
 		return fail(err)
-	}
-	if n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
-		return fail(errors.New("source checksum mismatch"))
 	}
 	if err = reader.validate(); err != nil {
 		return fail(err)

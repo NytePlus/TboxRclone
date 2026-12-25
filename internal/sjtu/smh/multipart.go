@@ -60,22 +60,29 @@ func (c *Client) UploadState(ctx context.Context, key string) (UploadStatus, err
 // PutPart replaces only the numbered part in the existing unpublished upload.
 // The caller must use identical immutable bytes when retrying this operation.
 func (c *Client) PutPart(ctx context.Context, u Upload, number int, r io.Reader, size int64) (string, error) {
+	receipt, err := c.PutPartReceipt(ctx, u, number, r, size)
+	return receipt.ETag, err
+}
+
+type PartReceipt struct{ ETag, CRC64 string }
+
+func (c *Client) PutPartReceipt(ctx context.Context, u Upload, number int, r io.Reader, size int64) (PartReceipt, error) {
 	signature, ok := u.Parts[strconv.Itoa(number)]
 	if !ok || len(signature.Headers) == 0 || u.UploadID == "" || number < 1 {
-		return "", ErrProtocol
+		return PartReceipt{}, ErrProtocol
 	}
 	path, err := url.Parse(u.Path)
 	if err != nil || path.IsAbs() || path.Host != "" || path.Fragment != "" || path.RawQuery != "" || !strings.HasPrefix(u.Path, "/") {
-		return "", ErrProtocol
+		return PartReceipt{}, ErrProtocol
 	}
 	path.RawQuery = url.Values{"uploadId": {u.UploadID}, "partNumber": {strconv.Itoa(number)}}.Encode()
 	u.Path = path.String()
 	u.Headers = signature.Headers
-	etag, err := c.putData(ctx, u, r, size)
-	if err == nil && (etag == "" || strings.HasPrefix(etag, "W/")) {
-		return "", ErrProtocol
+	receipt, err := c.putData(ctx, u, r, size)
+	if err == nil && (receipt.ETag == "" || strings.HasPrefix(receipt.ETag, "W/")) {
+		return PartReceipt{}, ErrProtocol
 	}
-	return etag, err
+	return receipt, err
 }
 
 func partNumbers(first, last int) []int {

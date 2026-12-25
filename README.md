@@ -57,6 +57,7 @@ max_upload = 8G
 max_spool = 16G
 request_timeout = 2m
 read_chunk_size = 16M
+verify_mode = fast
 verify_concurrency = 4
 read_retries = 2
 read_retry_delay = 200ms
@@ -71,6 +72,8 @@ max_active_mutations = 4
 `token_file` 必须是本机绝对路径；`library_id` 和 `space_id` 必须属于同一空间。默认配置只读。
 
 **实验性内容：`lab_writes`、`lab_overwrite`、`lab_move` 和 `lab_delete` 控制尚未作为稳定产品能力发布的云端写入、覆盖、移动和删除功能。这四项默认必须全部保持为 `false`；了解风险并阅读[产品功能边界](docs/product-boundaries.md)后，可在专用目录中按需启用。启动命令中的 `sjtu:<remote-path>` 同时是唯一的写权限边界；首次启用写入时请选择 `sjtu:mac_cloud/` 这类非空远端根。**
+
+新上传默认使用 `verify_mode = fast`，通过云端原生 CRC64 检测传输差错。需要完整下载并比对 SHA-256 时设置 `verify_mode = strict`。fast 仅计算分片 CRC64，按顺序和实际长度合并整文件 CRC64。恢复沿用 Journal 中的校验方式，无模式的旧记录按 strict 处理。详见[运行配置](docs/runtime-configuration.md)。
 
 ## 启动并挂载
 

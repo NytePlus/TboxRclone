@@ -19,10 +19,16 @@ import (
 	"github.com/nyte/TboxRclone/internal/durablefile"
 	"github.com/nyte/TboxRclone/internal/pathclaims"
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
+	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
 // Record is the durable upload state; it contains no access token or signed URL.
 type Record struct {
+	VerifyMode    string          `json:"verify_mode,omitempty"`
+	CRC64         string          `json:"crc64,omitempty"`
+	ConfirmCRC64  string          `json:"confirm_crc64,omitempty"`
+	ConfirmETag   string          `json:"confirm_etag,omitempty"`
+	RemoteCRC64   string          `json:"remote_crc64,omitempty"`
 	SpoolKind     string          `json:"spool_kind,omitempty"`
 	Source        *SourceIdentity `json:"spool_source,omitempty"`
 	SpoolReleased bool            `json:"spool_released,omitempty"`
@@ -36,7 +42,7 @@ type Record struct {
 	WriteRoot     string          `json:"write_root,omitempty"`
 	Path          string          `json:"path"`
 	Size          int64           `json:"size"`
-	SHA256        string          `json:"sha256"`
+	SHA256        string          `json:"sha256,omitempty"`
 	State         string          `json:"state"`
 	ConfirmKey    string          `json:"confirm_key,omitempty"`
 	OldCAS        string          `json:"old_cas,omitempty"`
@@ -51,15 +57,19 @@ type Record struct {
 
 // Part records immutable spool identity and acknowledged remote content.
 type Part struct {
-	Number int    `json:"number"`
-	Size   int64  `json:"size"`
-	SHA256 string `json:"sha256"`
-	ETag   string `json:"etag,omitempty"`
+	CRC64       string `json:"crc64,omitempty"`
+	RemoteCRC64 string `json:"remote_crc64,omitempty"`
+	Number      int    `json:"number"`
+	Size        int64  `json:"size"`
+	SHA256      string `json:"sha256,omitempty"`
+	ETag        string `json:"etag,omitempty"`
 }
 
 // Store holds a journal lock. Recovery uses an exclusive lock; backend operations
 // may use shared locks while the service owns all relevant paths exclusively.
 type Store struct {
+	UploadPartSize int64
+	VerifyMode     string
 	// MaxSpoolBytes limits all .data files including completed and orphan data.
 	// Zero is unlimited for standalone callers. Set before preparing operations.
 	MaxSpoolBytes int64
@@ -162,7 +172,7 @@ func openMode(dir string, mode int) (*Store, error) {
 		}
 		return nil, err
 	}
-	return &Store{Dir: dir, lock: f, exclusive: mode == syscall.LOCK_EX, syncDirectory: syncDir}, nil
+	return &Store{VerifyMode: defaults.VerifyMode, Dir: dir, lock: f, exclusive: mode == syscall.LOCK_EX, syncDirectory: syncDir}, nil
 }
 
 // Close releases the process lock.
@@ -311,6 +321,12 @@ func (s *Store) prepareWith(ctx context.Context, scope, p string, in io.Reader, 
 		return nil, e
 	}
 	r := &Record{ID: hex.EncodeToString(id[:]), Scope: scope, WriteRoot: s.WriteRoot, Path: p, State: "Prepared", Kind: kind, SourcePath: source, Overwrite: overwrite}
+	if kind == "" || kind == "upload" {
+		if !ValidMode(s.VerifyMode) {
+			return nil, errors.New("invalid upload verification mode")
+		}
+		r.VerifyMode = s.VerifyMode
+	}
 	if err := spool.Prepare(ctx, s, r, in, size, max); err != nil {
 		return nil, err
 	}

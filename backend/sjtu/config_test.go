@@ -26,6 +26,9 @@ func TestRuntimePolicyComesFromBackendConfig(t *testing.T) {
 	if f.Opt.UploadMode != "durable" || f.Opt.LabPurge || f.Features().Purge != nil || f.Features().Copy != nil {
 		t.Fatal("unexpected write or upload defaults")
 	}
+	if f.Opt.VerifyMode != "fast" {
+		t.Fatal(f.Opt.VerifyMode)
+	}
 	if f.Client.HTTP.Timeout != 17*time.Second || f.Client.ReadRetries != 1 || f.Client.ReadRetryDelay != 350*time.Millisecond || f.Client.ReadChunkSize != 5<<20 || f.Client.VerifyWorkers != 3 {
 		t.Fatalf("read policy not applied: %+v", f.Client)
 	}
@@ -39,7 +42,7 @@ func TestRuntimePolicyComesFromBackendConfig(t *testing.T) {
 
 func TestRuntimePolicyRejectsUnsafeRanges(t *testing.T) {
 	for key, value := range map[string]string{
-		"read_retries": "11", "transfer_retries": "11", "multipart_part_size": "512K",
+		"verify_mode": "auto", "read_retries": "11", "transfer_retries": "11", "multipart_part_size": "512K",
 		"read_chunk_size": "65M", "verify_concurrency": "9",
 		"multipart_concurrency": "33", "multipart_batch_size": "51", "max_active_mutations": "65",
 	} {
@@ -53,5 +56,13 @@ func TestRuntimePolicyRejectsUnsafeRanges(t *testing.T) {
 				t.Fatal("unsafe value accepted")
 			}
 		})
+	}
+}
+
+func TestExplicitStrictMode(t *testing.T) {
+	dir := t.TempDir()
+	f, err := NewFs(t.Context(), "strict", "", configmap.Simple{"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"), "state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"), "verify_mode": "strict"})
+	if err != nil || f.(*Fs).Opt.VerifyMode != "strict" {
+		t.Fatal(err)
 	}
 }

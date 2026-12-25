@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,10 @@ import (
 	"github.com/nyte/TboxRclone/backend/sjtu"
 	"github.com/rclone/rclone/fstest/fstests"
 )
+
+func nativeChecksum(b []byte) string {
+	return strconv.FormatUint(crc64.Checksum(b, crc64.MakeTable(crc64.ECMA)), 10)
+}
 
 type contractNode struct {
 	path        string
@@ -39,13 +44,14 @@ type contractUpload struct {
 }
 
 type contractSMH struct {
-	t        *testing.T
-	server   *httptest.Server
-	mu       sync.Mutex
-	nodes    map[string]*contractNode
-	uploads  map[string]*contractUpload
-	recycled []map[string]any
-	serial   atomic.Uint64
+	requireCRC64 bool
+	t            *testing.T
+	server       *httptest.Server
+	mu           sync.Mutex
+	nodes        map[string]*contractNode
+	uploads      map[string]*contractUpload
+	recycled     []map[string]any
+	serial       atomic.Uint64
 }
 
 type loopbackOnlyTransport struct {
@@ -88,7 +94,8 @@ func (s *contractSMH) item(n *contractNode) map[string]any {
 	}
 	return map[string]any{
 		"name": name, "path": strings.Split(n.path, "/"), "type": typ,
-		"size": len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
+		"crc64": nativeChecksum(n.data),
+		"size":  len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
 		"modificationTime": n.modified, "contentType": n.contentType,
 	}
 }
@@ -156,7 +163,7 @@ func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p 
 	case r.Method == http.MethodPost && q.Has("renew"):
 		s.renewUpload(w, r, p)
 	case r.Method == http.MethodPost && q.Has("confirm"):
-		s.confirmUpload(w, p)
+		s.confirmUpload(w, r, p)
 	case r.Method == http.MethodGet && q.Has("upload"):
 		s.uploadState(w, p)
 	case r.Method == http.MethodGet:
@@ -302,11 +309,12 @@ func (s *contractSMH) putPart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.parts[number] = b
+	w.Header().Set("X-Amz-Hash-Crc64ecma", nativeChecksum(b))
 	w.Header().Set("ETag", fmt.Sprintf("\"part-%d\"", number))
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *contractSMH) confirmUpload(w http.ResponseWriter, id string) {
+func (s *contractSMH) confirmUpload(w http.ResponseWriter, r *http.Request, id string) {
 	u := s.uploads[id]
 	if u == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "NotFound"})
@@ -324,6 +332,12 @@ func (s *contractSMH) confirmUpload(w http.ResponseWriter, id string) {
 	var data []byte
 	for _, number := range numbers {
 		data = append(data, u.parts[number]...)
+	}
+	var body map[string]string
+	// Fast uploads must send a matching checksum. SHA-256 streams confirm with {}.
+	if json.NewDecoder(r.Body).Decode(&body) != nil || (s.requireCRC64 || body["crc64"] != "") && body["crc64"] != nativeChecksum(data) {
+		writeJSON(w, 400, map[string]string{"code": "BadCrc64"})
+		return
 	}
 	hash := sha256.Sum256(data)
 	n := &contractNode{path: u.path, data: data, etag: hex.EncodeToString(hash[:]), modified: time.Now().UTC()}
@@ -447,6 +461,7 @@ func (s *contractSMH) deleteNode(w http.ResponseWriter, p string, directory bool
 // at the loopback-only TLS server above.
 func TestBackendContract(t *testing.T) {
 	sim := newContractSMH(t)
+	sim.requireCRC64 = true
 	oldTransport := http.DefaultTransport
 	http.DefaultTransport = loopbackOnlyTransport{host: strings.TrimPrefix(sim.server.URL, "https://"), next: sim.server.Client().Transport}
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })

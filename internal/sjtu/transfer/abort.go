@@ -44,11 +44,16 @@ func Abort(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 			return err
 		}
 		return ErrAlreadyCommitted
-	case "Prepared", "Uploading", "AbortSent", "AbortUnknown":
+	case "Staging", "Prepared", "Uploading", "AbortSent", "AbortUnknown":
 	default:
 		return errors.New("cannot cancel an upload without a known session outcome")
 	}
-	if !r.Streaming() {
+	// A staging crash may leave only a partial reservation. Never promote it
+	// to a resumable upload. Abort still verifies the remote session below.
+	if r.State == "Staging" && r.UploadID == "" && r.ConfirmKey == "" {
+		return setState(s, r, "Aborted")
+	}
+	if !r.Streaming() && (r.SHA256 != "" || r.CRC64 != "" || (r.State != "Staging" && r.State != "AbortSent" && r.State != "AbortUnknown")) {
 		data, err := s.Data(r)
 		if err != nil {
 			return err

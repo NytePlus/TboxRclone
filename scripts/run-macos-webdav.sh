@@ -44,6 +44,8 @@ exec "$binary" serve webdav "$remote" \
   --config "$config" \
   --addr "$listen_addr" \
   --baseurl "${TBOX_WEBDAV_BASE_URL:-}" \
+  --server-read-timeout "${TBOX_SERVER_READ_TIMEOUT:-4h}" \
+  --server-write-timeout "${TBOX_SERVER_WRITE_TIMEOUT:-4h}" \
   --vfs-cache-mode off \
   --dir-cache-time "${TBOX_DIR_CACHE_TIME:-5s}" \
   --no-recursive-delete \

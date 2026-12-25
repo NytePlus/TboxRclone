@@ -64,7 +64,7 @@ func Stream(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	}
 	r.SHA256, err = reader.finish(err)
 	if err == nil {
-		err = confirm(ctx, s, c, r)
+		err = confirm(ctx, s, c, r, nil)
 	}
 	switch {
 	case err == nil:

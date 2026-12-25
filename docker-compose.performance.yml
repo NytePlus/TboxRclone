@@ -19,4 +19,4 @@ services:
     dns: [10.253.253.2]
     networks: [default, lab-dns]
     depends_on: [lab-dns]
-    command: [sh, /src/scripts/run-go-service.sh, tboxrclone, serve, webdav, 'sjtu:codex-api-lab/${TBOX_PERF_RUN_ID:?set isolated performance run id}', --config, /secrets/rclone-finder.conf, --addr, ':8686', --vfs-cache-mode, 'off', --dir-cache-time, '5s', --no-recursive-delete, --cache-dir, /state/performance-vfs]
+    command: [sh, /src/scripts/run-go-service.sh, tboxrclone, serve, webdav, 'sjtu:codex-api-lab/${TBOX_PERF_RUN_ID:?set isolated performance run id}', --config, /secrets/rclone-finder.conf, --addr, ':8686', --server-read-timeout, '${TBOX_SERVER_READ_TIMEOUT:-4h}', --server-write-timeout, '${TBOX_SERVER_WRITE_TIMEOUT:-4h}', --vfs-cache-mode, 'off', --dir-cache-time, '5s', --no-recursive-delete, --cache-dir, /state/performance-vfs]
