@@ -1,0 +1,346 @@
+{
+  "commit": "aa1c793",
+  "bytes": 100000000000,
+  "part_MiB": 32,
+  "upload_concurrency": 10,
+  "read_MiB": 8,
+  "verify_concurrency": 8,
+  "download_concurrency": 8,
+  "download_range_MiB": 128,
+  "gomaxprocs": 6,
+  "sample_interval_s": 3,
+  "runs": [
+    {
+      "mode": "fast",
+      "start_utc": "2026-12-25T04:36:55.290828+00:00",
+      "status": 201,
+      "parts": 2981,
+      "verified_part_crcs": 2981,
+      "sha256": {
+        "source": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752",
+        "committed": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752",
+        "disk_hash": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752"
+      },
+      "crc64": {
+        "local": "3209704631145435158",
+        "confirm": "3209704631145435158",
+        "journal_remote": "3209704631145435158",
+        "independent_info": "3209704631145435158"
+      },
+      "readback_bytes": 0,
+      "elapsed_s": {
+        "staging": 1284.057447074,
+        "whole_hash": 689.156217941,
+        "part_hash": 686.411455157,
+        "upload": 1283.935012182,
+        "through_parts": 1284.48257815,
+        "precommit": 0.0010783330000000001,
+        "confirm": 1.552502753,
+        "remote": 2.6920000000000002e-06,
+        "local_metadata": 5.1689e-05,
+        "input_read": 36.43121953,
+        "preflight": 0.096294018,
+        "final_info": 0.010232245000000001,
+        "total": 1286.17619815,
+        "source": 1283.6356594283134,
+        "response": 1286.260236715898,
+        "pruned": 610.6257162448019,
+        "download_received": 921.5361887253821,
+        "synced": 922.7267399840057,
+        "disk_hash": 611.5324820103124,
+        "all_acked_upper_bound": 1285.0326585769653
+      },
+      "MBps": {
+        "through_parts": 77.8524,
+        "all_acked_upper_bound": 77.819,
+        "response": 77.7448,
+        "synced": 108.3744
+      },
+      "resources": {
+        "upload": {
+          "server": {
+            "cpu": 2781.95,
+            "read_bytes": 38957056,
+            "write_bytes": 101252444160,
+            "rchar": 200002834281,
+            "wchar": 201425466796,
+            "sample_span_s": 1286.320515,
+            "mean_cpu_cores": 2.162719,
+            "peak_sample_cores": 2.404991,
+            "peak_rss_MiB": 71.875,
+            "process_hwm_MiB": 71.984375
+          },
+          "client": {
+            "cpu": 559.64,
+            "read_bytes": 548864,
+            "write_bytes": 1257472,
+            "rchar": 184160281,
+            "wchar": 255519,
+            "sample_span_s": 1286.320515,
+            "mean_cpu_cores": 0.43507,
+            "peak_sample_cores": 0.551875,
+            "peak_rss_MiB": 25.625,
+            "process_hwm_MiB": 26.496094
+          },
+          "mean_load1": 38.99,
+          "peak_disk_bytes": 100000018432
+        },
+        "upload_to_ack_sample": {
+          "cpu": 2781.88,
+          "read_bytes": 33120256,
+          "write_bytes": 101250768896,
+          "rchar": 200001992309,
+          "wchar": 201423796295,
+          "sample_span_s": 1285.051333,
+          "mean_cpu_cores": 2.164801,
+          "peak_sample_cores": 2.404991,
+          "peak_rss_MiB": 71.875,
+          "process_hwm_MiB": 71.984375
+        },
+        "prune": {
+          "server": {
+            "cpu": 616.15,
+            "read_bytes": 100012703744,
+            "write_bytes": 835584,
+            "rchar": 100000837586,
+            "wchar": 833886,
+            "sample_span_s": 609.242619,
+            "mean_cpu_cores": 1.011338,
+            "peak_sample_cores": 1.02569,
+            "peak_rss_MiB": 10.441406,
+            "process_hwm_MiB": 10.441406
+          },
+          "mean_load1": 39.14,
+          "peak_disk_bytes": 100000018432
+        },
+        "download": {
+          "server": {
+            "cpu": 930.4,
+            "read_bytes": 9314304,
+            "write_bytes": 569344,
+            "rchar": 105124296395,
+            "wchar": 100045390413,
+            "sample_span_s": 922.74025,
+            "mean_cpu_cores": 1.008301,
+            "peak_sample_cores": 1.298361,
+            "peak_rss_MiB": 75.246094,
+            "process_hwm_MiB": 75.277344
+          },
+          "client": {
+            "cpu": 402.5,
+            "read_bytes": 311296,
+            "write_bytes": 100000653312,
+            "rchar": 256386690,
+            "wchar": 100000194215,
+            "sample_span_s": 922.74025,
+            "mean_cpu_cores": 0.436201,
+            "peak_sample_cores": 0.794858,
+            "peak_rss_MiB": 44.382812,
+            "process_hwm_MiB": 44.382812
+          },
+          "mean_load1": 36.33,
+          "peak_disk_bytes": 100000043008
+        },
+        "verify": {
+          "client": {
+            "cpu": 551.0,
+            "read_bytes": 100000219136,
+            "write_bytes": 561152,
+            "rchar": 100169677408,
+            "wchar": 88583,
+            "sample_span_s": 611.544034,
+            "mean_cpu_cores": 0.900998,
+            "peak_sample_cores": 0.994814,
+            "peak_rss_MiB": 49.050781,
+            "process_hwm_MiB": 50.570312
+          },
+          "mean_load1": 39.74,
+          "peak_disk_bytes": 100000043008
+        }
+      },
+      "cleanup_verified": true,
+      "staging_samples": {
+        "count": 426,
+        "mean_load1": 39.001,
+        "mean_prepared_minus_acked": 2.089,
+        "max_prepared_minus_acked": 9
+      },
+      "acceptance": {
+        "upload_within_1000s": false,
+        "download_with_fsync_within_1000s": true
+      }
+    },
+    {
+      "mode": "strict",
+      "start_utc": "2026-12-25T05:34:11.538989+00:00",
+      "status": 201,
+      "parts": 2981,
+      "verified_part_crcs": 0,
+      "sha256": {
+        "source": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752",
+        "committed": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752",
+        "disk_hash": "9d3efe5407a43180c40ab2e8ab9a29a699df6fca830bea4b1fb41e4f4822a752"
+      },
+      "crc64": {
+        "local": null,
+        "confirm": null,
+        "journal_remote": null,
+        "independent_info": "3209704631145435158"
+      },
+      "readback_bytes": 100000000000,
+      "elapsed_s": {
+        "staging": 1084.721837457,
+        "whole_hash": 347.561683188,
+        "part_hash": 346.838826526,
+        "upload": 1084.781057355,
+        "through_parts": 1085.211402623,
+        "precommit": 0.0012462480000000001,
+        "confirm": 1.776023596,
+        "remote": 935.094053907,
+        "local_metadata": 4.0051999999999995e-05,
+        "input_read": 22.616328519,
+        "preflight": 0.070737543,
+        "final_info": 0.028225137,
+        "total": 2022.18386164,
+        "source": 1084.422856011428,
+        "response": 2022.2531919814646,
+        "pruned": 372.0537157282233,
+        "download_received": 954.8985593402758,
+        "synced": 955.4091168446466,
+        "disk_hash": 567.0071036769077,
+        "all_acked_upper_bound": 1085.2757341861725
+      },
+      "MBps": {
+        "through_parts": 92.1479,
+        "all_acked_upper_bound": 92.1425,
+        "response": 49.4498,
+        "synced": 104.6672
+      },
+      "resources": {
+        "upload": {
+          "server": {
+            "cpu": 3230.78,
+            "read_bytes": 25485312,
+            "write_bytes": 100878475264,
+            "rchar": 300617052664,
+            "wchar": 201088766050,
+            "sample_span_s": 2022.288748,
+            "mean_cpu_cores": 1.597586,
+            "peak_sample_cores": 2.154809,
+            "peak_rss_MiB": 284.164062,
+            "process_hwm_MiB": 284.164062
+          },
+          "client": {
+            "cpu": 567.5,
+            "read_bytes": 4096,
+            "write_bytes": 1224704,
+            "rchar": 290705118,
+            "wchar": 405230,
+            "sample_span_s": 2022.288748,
+            "mean_cpu_cores": 0.280623,
+            "peak_sample_cores": 0.598049,
+            "peak_rss_MiB": 24.089844,
+            "process_hwm_MiB": 25.035156
+          },
+          "mean_load1": 25.35,
+          "peak_disk_bytes": 100000018432
+        },
+        "upload_to_ack_sample": {
+          "cpu": 2033.38,
+          "read_bytes": 18272256,
+          "write_bytes": 100877885440,
+          "rchar": 200002075399,
+          "wchar": 201050891119,
+          "sample_span_s": 1085.290849,
+          "mean_cpu_cores": 1.873581,
+          "peak_sample_cores": 2.154809,
+          "peak_rss_MiB": 62.515625,
+          "process_hwm_MiB": 62.753906
+        },
+        "readback_sample": {
+          "cpu": 1197.4,
+          "read_bytes": 7213056,
+          "write_bytes": 589824,
+          "rchar": 100614977265,
+          "wchar": 37874931,
+          "sample_span_s": 936.997898,
+          "mean_cpu_cores": 1.277911,
+          "peak_sample_cores": 1.562997,
+          "peak_rss_MiB": 284.164062,
+          "process_hwm_MiB": 284.164062
+        },
+        "prune": {
+          "server": {
+            "cpu": 370.19,
+            "read_bytes": 100000419840,
+            "write_bytes": 585728,
+            "rchar": 100000587624,
+            "wchar": 583924,
+            "sample_span_s": 370.272536,
+            "mean_cpu_cores": 0.999777,
+            "peak_sample_cores": 1.007173,
+            "peak_rss_MiB": 9.707031,
+            "process_hwm_MiB": 9.707031
+          },
+          "mean_load1": 20.61,
+          "peak_disk_bytes": 100000018432
+        },
+        "download": {
+          "server": {
+            "cpu": 979.24,
+            "read_bytes": 4112384,
+            "write_bytes": 397312,
+            "rchar": 104470940604,
+            "wchar": 100044881151,
+            "sample_span_s": 955.417349,
+            "mean_cpu_cores": 1.024934,
+            "peak_sample_cores": 1.337323,
+            "peak_rss_MiB": 72.390625,
+            "process_hwm_MiB": 80.503906
+          },
+          "client": {
+            "cpu": 262.77,
+            "read_bytes": 1323008,
+            "write_bytes": 100000559104,
+            "rchar": 186952021,
+            "wchar": 100000201992,
+            "sample_span_s": 955.417349,
+            "mean_cpu_cores": 0.275032,
+            "peak_sample_cores": 0.680693,
+            "peak_rss_MiB": 42.304688,
+            "process_hwm_MiB": 42.304688
+          },
+          "mean_load1": 14.7,
+          "peak_disk_bytes": 100000043008
+        },
+        "verify": {
+          "client": {
+            "cpu": 409.22,
+            "read_bytes": 100000071680,
+            "write_bytes": 499712,
+            "rchar": 100110732873,
+            "wchar": 82335,
+            "sample_span_s": 567.014566,
+            "mean_cpu_cores": 0.72171,
+            "peak_sample_cores": 0.87447,
+            "peak_rss_MiB": 47.355469,
+            "process_hwm_MiB": 48.363281
+          },
+          "mean_load1": 13.5,
+          "peak_disk_bytes": 100000043008
+        }
+      },
+      "cleanup_verified": true,
+      "staging_samples": {
+        "count": 360,
+        "mean_load1": 28.377,
+        "mean_prepared_minus_acked": 2.361,
+        "max_prepared_minus_acked": 6
+      },
+      "acceptance": {
+        "upload_within_1000s": false,
+        "download_with_fsync_within_1000s": true
+      }
+    }
+  ]
+}
