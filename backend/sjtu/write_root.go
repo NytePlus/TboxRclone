@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/nyte/TboxRclone/internal/durablefile"
+	"github.com/nyte/TboxRclone/internal/localfile"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 )
 
@@ -26,7 +27,7 @@ func claimWriteRoot(stateDir, candidate string) (string, error) {
 		return "", err
 	}
 	st, err := os.Lstat(stateDir)
-	if err != nil || !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+	if err != nil || !localfile.PrivateDir(stateDir, st) {
 		return "", errors.New("state directory must be a private directory (0700)")
 	}
 	name := filepath.Join(stateDir, writeRootFile)
@@ -56,17 +57,7 @@ func claimWriteRoot(stateDir, candidate string) (string, error) {
 			return "", createErr
 		}
 		_, writeErr := file.WriteString(candidate + "\n")
-		if writeErr == nil {
-			writeErr = file.Sync()
-		}
-		closeErr := file.Close()
-		if writeErr == nil {
-			writeErr = closeErr
-		}
-		if writeErr == nil {
-			writeErr = durablefile.SyncDir(stateDir)
-		}
-		if writeErr != nil {
+		if writeErr = durablefile.SyncCloseCreated(file, writeErr); writeErr != nil {
 			return "", writeErr
 		}
 		return candidate, nil

@@ -6,8 +6,8 @@ import (
 )
 
 type directoryEnsureKey struct {
-	scope, path string
-	full        bool
+	scope, state, path string
+	component          bool
 }
 type directoryEnsure struct {
 	done chan struct{}
@@ -19,25 +19,25 @@ var directoryEnsures = struct {
 	active map[directoryEnsureKey]*directoryEnsure
 }{active: make(map[directoryEnsureKey]*directoryEnsure)}
 
+// Join before the full-path read lease. Otherwise one sibling can still
+// hold that lease while another upgrades a missing component to a writer.
+// Full-path and component work use different keys to avoid joining ourselves.
+func (f *Fs) mkdirCloudPath(ctx context.Context, p string) error {
+	return f.ensureDirectory(ctx, p, false, f.mkdirCloudPathOnce)
+}
+
+func (f *Fs) mkdirComponent(ctx context.Context, p string) error {
+	return f.ensureDirectory(ctx, p, true, f.mkdirComponentOnce)
+}
+
 // Sibling uploads can need the same missing ancestor. Join only that identical
 // idempotent ensure, never another kind of write or a failed/unknown mutation.
 // The owner keeps the usual path lease; deletes and moves still fail fast.
-func (f *Fs) mkdirComponent(ctx context.Context, current string) error {
-	return f.ensureDirectory(ctx, current, false, f.mkdirComponentOnce)
-}
-
-// Join the fast existence probe as well. Otherwise its shared lease can
-// prevent another sibling from upgrading to create the very same directory.
-// Use separate keys for nested component checks to avoid joining ourselves.
-func (f *Fs) mkdirCloudPath(ctx context.Context, p string) error {
-	return f.ensureDirectory(ctx, p, true, f.mkdirCloudPathOnce)
-}
-
-func (f *Fs) ensureDirectory(ctx context.Context, current string, full bool, ensure func(context.Context, string) error) error {
+func (f *Fs) ensureDirectory(ctx context.Context, current string, component bool, run func(context.Context, string) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	key := directoryEnsureKey{f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space, current, full}
+	key := directoryEnsureKey{f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space, f.Opt.StateDir, current, component}
 	directoryEnsures.Lock()
 	if active, ok := directoryEnsures.active[key]; ok {
 		directoryEnsures.Unlock()
@@ -51,7 +51,7 @@ func (f *Fs) ensureDirectory(ctx context.Context, current string, full bool, ens
 	active := &directoryEnsure{done: make(chan struct{})}
 	directoryEnsures.active[key] = active
 	directoryEnsures.Unlock()
-	err := ensure(ctx, current)
+	err := run(ctx, current)
 	directoryEnsures.Lock()
 	active.err = err
 	delete(directoryEnsures.active, key)

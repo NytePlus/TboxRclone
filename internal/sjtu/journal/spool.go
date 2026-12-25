@@ -7,7 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/durablefile"
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 // SpoolReader supports sequential backup consumers and concurrent multipart reads.
@@ -69,10 +73,16 @@ func (m measuredHash) Write(b []byte) (int, error) {
 	return n, err
 }
 
+func syncDir(dir string) error { return durablefile.SyncDir(dir) }
+
 func (p *PartPipeline) stage(ctx context.Context, s *Store, r *Record, f *os.File, out io.Writer, whole *Digest, in io.Reader, size int64) (int64, error) {
 	r.State, r.Size, r.PartSize = "Staging", size, p.PartSize
-	if err := s.syncDirectory(s.Dir); err != nil {
-		return 0, err
+	// Unix persists the directory entry before staging. On Windows the first
+	// file flush below precedes any durable staging record.
+	if runtime.GOOS != "windows" {
+		if err := syncDir(s.Dir); err != nil {
+			return 0, err
+		}
 	}
 	var total int64
 	buf := make([]byte, 256<<10)
@@ -152,18 +162,22 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 	if e == nil {
 		e = f.Truncate(n)
 	}
-	if e == nil {
-		e = f.Sync()
-	}
 	if e == nil && d.pipeline != nil {
 		d.pipeline.sealed, e = f.Stat()
 	}
-	ce := f.Close()
-	if e == nil {
-		e = ce
-	}
-	if e != nil {
+	if e = durablefile.SyncCloseCreated(f, e); e != nil {
 		return e
+	}
+	if d.pipeline != nil && runtime.GOOS == "windows" {
+		// Windows may finalize the modification time only on closing the writer.
+		info, err := localfile.PathInfo(file)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(d.pipeline.sealed, info) {
+			return errors.New("durable spool replaced")
+		}
+		d.pipeline.sealed = info
 	}
 	r.Size = n
 	if r.VerifyMode == VerifyFast {
@@ -178,8 +192,10 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 	} else {
 		r.SHA256 = h.SHA256()
 	}
-	if e = s.syncDirectory(s.Dir); e != nil {
-		return e
+	if s.syncDirectory != nil {
+		if e = s.syncDirectory(s.Dir); e != nil {
+			return e
+		}
 	}
 	// Save may publish the record before a later fsync fails. Its spool must
 	// survive any ambiguous publication outcome, even if this leaves an orphan.
@@ -196,7 +212,7 @@ func (p *PartPipeline) CheckSeal(s *Store, r *Record) error {
 	if p.sealed == nil || !validID(r.ID) || r.SpoolKind != "" || r.SpoolReleased {
 		return errors.New("missing durable spool seal")
 	}
-	info, err := os.Lstat(filepath.Join(s.Dir, r.ID+".data"))
+	info, err := localfile.PathInfo(filepath.Join(s.Dir, r.ID+".data"))
 	if err != nil {
 		return err
 	}
@@ -220,7 +236,7 @@ func (s *Store) openFile(r *Record) (*os.File, error) {
 	if !validID(r.ID) {
 		return nil, errors.New("invalid operation ID")
 	}
-	return os.Open(filepath.Join(s.Dir, r.ID+".data"))
+	return localfile.OpenRead(filepath.Join(s.Dir, r.ID+".data"))
 }
 func (DurableFileSpool) Open(s *Store, r *Record) (SpoolReader, error) {
 	f, e := s.openFile(r)
@@ -243,9 +259,11 @@ func verifyFile(f *os.File, r *Record) error {
 }
 
 func (DurableFileSpool) Release(s *Store, r *Record) error {
-	err := os.Remove(filepath.Join(s.Dir, r.ID+".data"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := durablefile.Remove(filepath.Join(s.Dir, r.ID+".data")); err != nil {
 		return err
 	}
-	return s.syncDirectory(s.Dir)
+	if s.syncDirectory != nil {
+		return s.syncDirectory(s.Dir)
+	}
+	return nil
 }

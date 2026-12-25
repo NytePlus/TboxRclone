@@ -11,6 +11,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 type entry struct {
@@ -58,6 +60,10 @@ func generate(root string, largeSize int64) error {
 		{"SpecialNames/case-lower/case.bin", 108},
 	}
 	for _, spec := range specs {
+		if runtime.GOOS == "windows" {
+			// Win32 forbids ASCII quotes and question marks in file names.
+			spec.name = strings.NewReplacer(`"`, "＂", "?", "？").Replace(spec.name)
+		}
 		p := filepath.Join(root, filepath.FromSlash(spec.name))
 		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 		if err != nil {

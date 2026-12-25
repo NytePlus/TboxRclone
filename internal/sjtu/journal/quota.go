@@ -7,8 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 // ErrQuota means accepting another spool would exceed the logical byte budget.
@@ -24,7 +25,7 @@ func (s *Store) reserveSpool(ctx context.Context, f *os.File, size int64) error 
 	if s.MaxSpoolBytes < 0 {
 		return ErrQuota
 	}
-	lock, err := os.OpenFile(filepath.Join(s.Dir, "quota.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := localfile.OpenLock(filepath.Join(s.Dir, "quota.lock"))
 	if err != nil {
 		return err
 	}
@@ -33,11 +34,11 @@ func (s *Store) reserveSpool(ctx context.Context, f *os.File, size int64) error 
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err = localfile.TryLock(lock, localfile.Exclusive)
 		if err == nil {
 			break
 		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+		if !errors.Is(err, localfile.ErrBusy) {
 			return err
 		}
 		select {
@@ -55,7 +56,7 @@ func (s *Store) reserveSpool(ctx context.Context, f *os.File, size int64) error 
 		if !strings.HasSuffix(entry.Name(), ".data") {
 			continue
 		}
-		info, err := entry.Info()
+		info, err := localfile.SpoolInfo(s.Dir, entry)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

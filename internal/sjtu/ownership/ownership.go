@@ -8,7 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
+
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 var ErrInUse = errors.New("state directory belongs to another service or recovery process")
@@ -34,7 +35,7 @@ func Claim(dir string) error {
 	if err != nil {
 		return err
 	}
-	if !st.IsDir() || st.Mode().Perm()&0077 != 0 {
+	if !localfile.PrivateDir(dir, st) {
 		return errors.New("state directory must be private (0700)")
 	}
 	canonical, err := filepath.EvalSymlinks(dir)
@@ -46,18 +47,13 @@ func Claim(dir string) error {
 	if owners.files[canonical] != nil {
 		return nil
 	}
-	f, err := os.OpenFile(filepath.Join(canonical, "instance.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	f, err := localfile.OpenLock(filepath.Join(canonical, "instance.lock"))
 	if err != nil {
 		return err
 	}
-	st, err = f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+	if err = localfile.TryLock(f, localfile.Exclusive); err != nil {
 		f.Close()
-		return errors.New("instance lock must be a private regular file")
-	}
-	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+		if errors.Is(err, localfile.ErrBusy) {
 			return ErrInUse
 		}
 		return err
