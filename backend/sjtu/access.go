@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/nyte/TboxRclone/internal/pathclaims"
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
@@ -35,6 +36,9 @@ func (f *Fs) AcquirePath(p string, write, tree bool) (func(), error) {
 }
 func (f *Fs) AcquirePaths(requests ...AccessRequest) (func(), error) {
 	lease := &accessLease{scope: f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space, requests: append([]AccessRequest(nil), requests...)}
+	for i := range lease.requests {
+		lease.requests[i].Path = cloudpath.Key(lease.requests[i].Path)
+	}
 	fileAccess.Lock()
 	defer fileAccess.Unlock()
 	for active := range fileAccess.leases {

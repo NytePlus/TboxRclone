@@ -37,11 +37,18 @@ jobs:
       - name: Prepare pinned modules and tooling
         id: prepare
         uses: ./.github/actions/prepare-tests
-      - name: Run rclone fstests against the local SJTU simulator
+      - name: Test SJTU capabilities, CLI and WebDAV against local fixtures
         run: |
           set -o pipefail
-          go test -race -count=1 -timeout=12m -v -run '^TestBackendContract$' ./backend/sjtu/test 2>&1 | tee test-results/contract.log
-          grep -F -- '--- PASS: TestBackendContract (' test-results/contract.log
+          go test -race -count=1 -timeout=12m -v \
+            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
+            ./backend/sjtu/test ./cmd/tboxrclone 2>&1 | tee test-results/contract.log
+          for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDeleteNeverPurges TestWebDAVStreamUpload TestWebDAVInterruptedStream; do
+            grep -F -- "--- PASS: $test_name (" test-results/contract.log
+          done
+          for capability in FsCopy FsPurge FsPurgeRoot ObjectAbout ObjectMimeType; do
+            grep -F -- "--- PASS: TestBackendContract/FsMkdir/FsPutFiles/$capability (" test-results/contract.log
+          done
       - name: Test the compiled WebDAV server over loopback
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |

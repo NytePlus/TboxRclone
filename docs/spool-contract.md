@@ -1,5 +1,11 @@
 # Upload spool contract
 
+This contract applies to the default durable upload path. See the
+[upload modes](rclone-reuse.md) for explicit create-only streaming.
+Copy and purge retain only operation metadata. A streamed upload keeps a
+session record and a final digest. It cannot resume missing bytes after
+process exit. None of these operations has a local payload to prune.
+
 `journal.Spool` provides Prepare, Open and Release. Journal persistence and pruning
 use this contract; transfer and recovery consume `SpoolReader` through Store.Data.
 The reader supports ReaderAt for concurrent multipart sections as well as Reader,

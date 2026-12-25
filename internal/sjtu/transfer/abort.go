@@ -18,11 +18,21 @@ var ErrAlreadyCommitted = errors.New("upload already committed; no formal file w
 // An explicit repeated call may cancel the same still-active session again;
 // a missing session is accepted only after durable abort intent and a path check.
 func Abort(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record) error {
-	if err := bound(c, r); err != nil {
+	if r.Streaming() {
+		if err := boundStream(c, r); err != nil {
+			return err
+		}
+	} else if err := bound(c, r); err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if r.Streaming() && r.State == "InitSent" && r.ConfirmKey == "" && r.UploadID == "" {
+		// Initialization alone (no instant-upload hash) cannot publish file
+		// bytes. An explicit abort may release the local intent after checking
+		// absence. No unidentified session is ever deleted or reinitialized.
+		return finishAbort(ctx, s, c, r)
 	}
 	switch r.State {
 	case "Aborted":
@@ -38,23 +48,25 @@ func Abort(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	default:
 		return errors.New("cannot cancel an upload without a known session outcome")
 	}
-	data, err := s.Data(r)
-	if err != nil {
-		return err
+	if !r.Streaming() {
+		data, err := s.Data(r)
+		if err != nil {
+			return err
+		}
+		data.Close()
 	}
-	data.Close()
 	if r.State == "Prepared" {
 		if r.ConfirmKey != "" || r.UploadID != "" {
 			return errors.New("prepared operation unexpectedly has a remote session")
 		}
 		return setState(s, r, "Aborted")
 	}
-	if r.ConfirmKey == "" || r.UploadID == "" {
-		return errors.New("missing multipart session identity")
+	if r.ConfirmKey == "" || r.ConfirmKey == r.Path || r.Kind != "simple" && r.UploadID == "" {
+		return errors.New("missing upload session identity")
 	}
 	status, err := c.UploadState(ctx, r.ConfirmKey)
 	if err != nil {
-		if smh.IsStatus(err, 404) && (r.State == "AbortSent" || r.State == "AbortUnknown") {
+		if smh.IsStatus(err, 404) && (r.State == "AbortSent" || r.State == "AbortUnknown" || r.Streaming() && r.State == "Uploading") {
 			return finishAbort(ctx, s, c, r)
 		}
 		return err

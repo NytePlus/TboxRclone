@@ -128,7 +128,7 @@ SDK schema 不能覆盖交大部署差异；签名分片映射、上传状态参
 
 ## 8. 小文件恢复和创建竞争的部署结论
 
-简单上传 K 调用 `renew`：空 body 返回 400 `ParamInvalid`；提供 `partNumberRange:[1]` 返回 404 `NotMultipartUpload`。因此不能假设简单上传也可续签。0 字节和 4 字节文件均已通过单片 multipart 的初始化、PUT、confirm、完整读回；后端统一采用该协议，不再为小文件选择无法续签的简单上传。
+简单上传 K 调用 `renew`：空 body 返回 400 `ParamInvalid`；提供 `partNumberRange:[1]` 返回 404 `NotMultipartUpload`。因此不能假设简单上传也可续签。0 字节和 4 字节文件均已通过单片 multipart 的初始化、PUT、confirm、完整读回；后端默认使用可续签的持久化 multipart。显式设置 `upload_mode=simple` 后，仅对已知正长度、至多 1 MiB 的新文件试用简单上传。详见[模式和中断恢复](rclone-reuse.md)。
 
 两个先初始化的同目标 ask 会话中，第一个 confirm 200，第二个 confirm 409 `SameNameDirectoryOrFileExists`，独立读取保持第一个内容。初始化现有文件 ask 仍 201，不能把初始化成功当作预留文件名；必须在 confirm 处继续使用 ask 并处理冲突。
 

@@ -46,8 +46,10 @@ func init() {
 			{Name: "lab_overwrite", Default: false, Help: "Experimental sequential overwrite under the single-controlled-client contract; requires lab_writes. No external writers allowed."},
 			{Name: "lab_move", Default: false, Help: "Experimental journaled file and directory moves under the single-controlled-client contract; requires lab_writes."},
 			{Name: "lab_delete", Default: false, Help: "Experimental trash deletion under the single-controlled-client contract; requires lab_writes."},
+			{Name: "lab_purge", Default: false, Help: "Enable explicit recursive directory trash after verifying the library keeps recycled items. Requires lab_writes and lab_delete. Never enable on a library without retention."},
 			{Name: "max_spool", Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
-			{Name: "max_upload", Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload spool, including complete directory-move tar backups. All uploaded files use resumable multipart, including empty files."},
+			{Name: "max_upload", Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload or complete directory-move tar backup."},
+			{Name: "upload_mode", Default: defaults.UploadMode, Advanced: true, Help: "durable keeps a recoverable spool. For new files of known positive size, multipart streams bounded chunks and simple streams up to 1 MiB. Other inputs keep the durable path. Streaming may require the caller to resend the whole file."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
 			{Name: "read_chunk_size", Default: fs.SizeSuffix(defaults.ReadChunkSize), Advanced: true, Help: "Maximum bytes per cloud content request, including verification (1-64 MiB)."},
 			{Name: "verify_concurrency", Default: defaults.VerifyWorkers, Advanced: true, Help: "Parallel ranges per full-file verification (1-8), limited to 64 MiB of buffered payload per file."},
@@ -76,9 +78,11 @@ type Options struct {
 	LabWrites            bool                 `config:"lab_writes"`
 	LabOverwrite         bool                 `config:"lab_overwrite"`
 	LabDelete            bool                 `config:"lab_delete"`
+	LabPurge             bool                 `config:"lab_purge"`
 	LabMove              bool                 `config:"lab_move"`
 	MaxSpool             fs.SizeSuffix        `config:"max_spool"`
 	MaxUpload            fs.SizeSuffix        `config:"max_upload"`
+	UploadMode           string               `config:"upload_mode"`
 	RequestTimeout       fs.Duration          `config:"request_timeout"`
 	ReadChunkSize        fs.SizeSuffix        `config:"read_chunk_size"`
 	VerifyConcurrency    int                  `config:"verify_concurrency"`
@@ -110,13 +114,21 @@ type Object struct {
 
 // NewFs creates a backend. Destructive capabilities remain disabled until validated.
 func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, error) {
-	opt := Options{Enc: DefaultEncoding, Endpoint: defaults.Endpoint, MaxUpload: fs.SizeSuffix(defaults.MaxUploadBytes), MaxSpool: fs.SizeSuffix(defaults.MaxSpoolBytes), Organization: defaults.OrganizationID,
+	opt := Options{Enc: DefaultEncoding, Endpoint: defaults.Endpoint, MaxUpload: fs.SizeSuffix(defaults.MaxUploadBytes), MaxSpool: fs.SizeSuffix(defaults.MaxSpoolBytes), Organization: defaults.OrganizationID, UploadMode: defaults.UploadMode,
 		RequestTimeout: fs.Duration(defaults.RequestTimeout), ReadRetries: defaults.ReadRetries, ReadRetryDelay: fs.Duration(defaults.ReadRetryDelay),
 		ReadChunkSize: fs.SizeSuffix(defaults.ReadChunkSize), VerifyConcurrency: defaults.VerifyWorkers,
 		TransferRetries: defaults.TransferRetries, TransferRetryDelay: fs.Duration(defaults.TransferRetryDelay), MultipartPartSize: fs.SizeSuffix(defaults.MultipartPartSize),
 		MultipartConcurrency: defaults.MultipartWorkers, MultipartBatchSize: defaults.MultipartBatchSize, MaxActiveMutations: defaults.MaxActiveMutations}
 	if err := configstruct.Set(m, &opt); err != nil {
 		return nil, err
+	}
+	if opt.LabPurge && (!opt.LabWrites || !opt.LabDelete) {
+		return nil, errors.New("lab_purge requires both lab_writes and lab_delete")
+	}
+	switch opt.UploadMode {
+	case "durable", "simple", "multipart":
+	default:
+		return nil, errors.New("upload_mode must be durable, simple or multipart")
 	}
 	root = strings.Trim(root, "/")
 	if err := validateStandardPath(root, opt.Enc); err != nil {
@@ -172,9 +184,18 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	// VFS cache hold both Case.bin and case.bin even though the second upload
 	// replaces the first cloud object. That hides the collision from clients
 	// such as Finder and leaves a stale entry in the mounted directory.
-	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, MoveOverwrites: opt.LabMove, NoDirMoveFallback: true}).Fill(ctx, f)
+	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, ReadMimeType: true, MoveOverwrites: opt.LabMove, NoDirMoveFallback: true}).Fill(ctx, f)
 	if !opt.LabMove {
 		f.FeatureSet.Move = nil
+	}
+	if !opt.LabWrites {
+		f.FeatureSet.Copy = nil
+	}
+	// With ordinary deletion enabled the handler must remain installed
+	// even when lab_purge is off. A nil Purge would make operations.Purge
+	// silently recurse through Remove and Rmdir instead.
+	if !opt.LabWrites || !opt.LabDelete {
+		f.FeatureSet.Purge = nil
 	}
 	if root != "" {
 		i, e := c.Info(ctx, opt.Enc.FromStandardPath(root))
@@ -258,7 +279,7 @@ func (f *Fs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 		remote := path.Join(dir, f.Opt.Enc.ToStandardName(i.Name))
 		if i.Type == "dir" {
 			out = append(out, fs.NewDir(remote, i.Modified).SetID(i.Inode))
-		} else if i.Type == "file" || i.Type == "image" || i.Type == "video" {
+		} else if i.IsFile() {
 			out = append(out, &Object{f, remote, i})
 		} else {
 			return nil, fmt.Errorf("unsupported entry type %q", i.Type)
@@ -280,7 +301,7 @@ func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	if i.Type == "dir" {
 		return nil, fs.ErrorIsDir
 	}
-	if i.Type != "file" && i.Type != "image" && i.Type != "video" {
+	if !i.IsFile() {
 		return nil, fs.ErrorNotAFile
 	}
 	return &Object{f, remote, i}, nil
