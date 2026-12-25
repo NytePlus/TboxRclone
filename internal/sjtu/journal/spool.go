@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/nyte/TboxRclone/internal/durablefile"
 )
 
 // SpoolReader supports sequential backup consumers and concurrent multipart reads.
@@ -77,20 +79,15 @@ func (DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in io.
 	if e == nil {
 		e = f.Truncate(n)
 	}
-	if e == nil {
-		e = f.Sync()
-	}
-	ce := f.Close()
-	if e == nil {
-		e = ce
-	}
-	if e != nil {
+	if e = durablefile.SyncCloseCreated(f, e); e != nil {
 		return e
 	}
 	r.Size = n
 	r.SHA256 = hex.EncodeToString(h.Sum(nil))
-	if e = s.syncDirectory(s.Dir); e != nil {
-		return e
+	if s.afterChange != nil {
+		if e = s.afterChange(s.Dir); e != nil {
+			return e
+		}
 	}
 	// Save may publish the record before a later fsync fails. Its spool must
 	// survive any ambiguous publication outcome, even if this leaves an orphan.
@@ -124,9 +121,11 @@ func (DurableFileSpool) Open(s *Store, r *Record) (SpoolReader, error) {
 }
 
 func (DurableFileSpool) Release(s *Store, r *Record) error {
-	err := os.Remove(filepath.Join(s.Dir, r.ID+".data"))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := durablefile.Remove(filepath.Join(s.Dir, r.ID+".data")); err != nil {
 		return err
 	}
-	return s.syncDirectory(s.Dir)
+	if s.afterChange != nil {
+		return s.afterChange(s.Dir)
+	}
+	return nil
 }

@@ -57,17 +57,7 @@ func claimWriteRoot(stateDir, candidate string) (string, error) {
 			return "", createErr
 		}
 		_, writeErr := file.WriteString(candidate + "\n")
-		if writeErr == nil {
-			writeErr = file.Sync()
-		}
-		closeErr := file.Close()
-		if writeErr == nil {
-			writeErr = closeErr
-		}
-		if writeErr == nil {
-			writeErr = durablefile.SyncDir(stateDir)
-		}
-		if writeErr != nil {
+		if writeErr = durablefile.SyncCloseCreated(file, writeErr); writeErr != nil {
 			return "", writeErr
 		}
 		return candidate, nil

@@ -134,12 +134,12 @@ func TestPrepareDirectorySyncFailurePreservesSpool(t *testing.T) {
 	s := store(t)
 	failure := errors.New("injected directory fsync failure")
 	calls := 0
-	s.syncDirectory = func(dir string) error {
+	s.afterChange = func(dir string) error {
 		calls++
 		if calls == 2 {
 			return failure
 		}
-		return syncDir(dir)
+		return nil
 	}
 	_, err := s.Prepare(context.Background(), "scope", "file", strings.NewReader("durable bytes"), 13, 100)
 	if !errors.Is(err, failure) {
@@ -230,7 +230,7 @@ func TestPendingSnapshotDuringUnrelatedTransfer(t *testing.T) {
 func TestMoveFirstPublicationKeepsIdentity(t *testing.T) {
 	s := store(t)
 	calls := 0
-	s.syncDirectory = func(string) error {
+	s.afterChange = func(string) error {
 		calls++
 		if calls == 2 {
 			return errors.New("record directory sync failed")
@@ -270,7 +270,7 @@ func TestMutationFirstPublicationKeepsKindAndSubtrees(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			s := store(t)
 			calls := 0
-			s.syncDirectory = func(string) error {
+			s.afterChange = func(string) error {
 				calls++
 				if calls == 2 {
 					return errors.New("publication sync failed")

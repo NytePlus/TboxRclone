@@ -1,6 +1,6 @@
 # Windows 文件系统适配与验证（#22）
 
-基线为 `origin/main 4133cff`，rclone 子模块固定在 `b93b73bc`，已执行
+初始基线为 `4133cff`，已整合 #24 的 `origin/main 2827631`，rclone 子模块固定在 `b93b73bc`，已执行
 `sh scripts/rclone-patches.sh --apply` 和 `--check`。修复前的 Windows
 [单元测试和静态分析](https://github.com/NytePlus/TboxRclone/actions/runs/51616977834/job/159543026064)
 及[集成测试](https://github.com/NytePlus/TboxRclone/actions/runs/51614959345/job/159536279929)
@@ -19,13 +19,14 @@
   允许仅供继承的 CREATOR OWNER。空指针 DACL、无法识别的 ACE 和额外授权都会被拒绝。
   Windows CI 单独创建私有临时目录。负面凭据测试显式授予 Everyone 读取权。
 - Windows 发布前同步文件，再以 MoveFileEx 的 REPLACE_EXISTING 和 WRITE_THROUGH 在同目录替换。
-  对直接创建和删除文件的调用，SyncDir 在同目录写入、刷新、写穿重命名并清理一个临时文件。
-  这只能检查该次写穿操作，不能证明其他目录项已落盘或达到 Unix 目录 fsync 的断电保障。
+  直接创建的暂存数据、写入根和所有权绑定在关闭前刷新真实文件。删除操作只确认系统接受删除，
+  不保证突然断电后目录项不会重现。Windows 显式调用 SyncDir 返回 errors.ErrUnsupported。
+  不创建额外的同步标记文件。Unix 仍对父目录执行 fsync。
   发布后发生错误仍按结果不确定处理。未做断电、网络卷或其他文件系统验证。
 - Finder 样本在 Windows 上用全角双引号和问号，保留全部 13 个文件。仅 Unix 运行文件系统 FIFO 子例。
   链接、同内容同时间戳替换、打开后替换、进程退出、并发预留与并发发布均保留测试。
 
-## 本次验证
+## 整合 #24 前的本机验证
 
 使用独立 Compose 项目 `tboxissue22ffbe` 和仓库固定的 Go 1.26.0 镜像。
 宿主机已先检查补丁。测试只用本地模拟服务和回环地址。
@@ -37,8 +38,12 @@
 | Linux 容器 | 构建 `./cmd/tboxrclone` 后通过 `python3 scripts/ci/webdav_smoke.py /tmp/tboxrclone`，含 206、412、两次 400 及写失败后的内容核验 |
 | macOS arm64 | 容器交叉编译，在本机原生运行 durablefile、localfile、journal、ownership、smh 和 finder-fixture 六个测试包，全部通过，未启用 race |
 | Windows amd64 目标 | 在 Linux 设置 GOOS=windows、GOARCH=amd64，CLI 构建、逐包 go test -c、go vet ./... 通过。未运行 exe |
-| Windows 原生 | 待验证。当前没有 Windows 执行环境，未推送或触发远程 CI |
+| Windows 原生 | 待验证。本机交叉编译不能执行 Windows 测试 |
 
-Windows 原生验收沿用 unit-tests.yml 和 integration-tests.yml 的 windows-latest 任务。
-需确认竞态单测、静态分析、模拟服务契约、实际编译的 exe 回环 HTTP、上游 WebDAV、VFS 和 Rcat
-全部通过，尤其核对 Windows ACL、锁替换拒绝、崩溃后配额及发布失败用例。
+## 整合 #24 后的原生验收
+
+修复分支使用 workflow_dispatch 运行[单元测试](https://github.com/NytePlus/TboxRclone/actions/workflows/unit-tests.yml?query=branch%3Acodex%2Fissue-22-implementation)
+和[集成测试](https://github.com/NytePlus/TboxRclone/actions/workflows/integration-tests.yml?query=branch%3Acodex%2Fissue-22-implementation)。
+按 head_sha 配对两个工作流，逐项核对三个平台的竞态单测、vet、模拟契约、CLI、编译产物 HTTP、WebDAV/VFS 和 Rcat。
+每个任务保留相应日志。#24 新增的 capabilityFS 与契约测试使用相同的测试目录清理逻辑，
+仅 Go 测试二进制可以在测试结束时关闭该临时树下的实例锁。AboutCLI 子进程退出后由系统释放锁。

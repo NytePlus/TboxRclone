@@ -69,8 +69,6 @@ func ClaimScope(registry, state, scope string) error {
 	if err != nil {
 		return err
 	}
-	if err = durablefile.WriteSyncClose(f, []byte(canonical+"\n")); err != nil {
-		return err
-	}
-	return durablefile.SyncDir(slot)
+	_, err = f.WriteString(canonical + "\n")
+	return durablefile.SyncCloseCreated(f, err)
 }

@@ -65,11 +65,11 @@ type Store struct {
 	MaxSpoolBytes int64
 	// WriteRoot is copied into every new record so recovery retains the same
 	// remote boundary after the creating Fs no longer exists.
-	WriteRoot     string
-	Dir           string
-	lock          *os.File
-	exclusive     bool
-	syncDirectory func(string) error
+	WriteRoot   string
+	Dir         string
+	lock        *os.File
+	exclusive   bool
+	afterChange func(string) error
 }
 
 // ErrBusy indicates an existing owner of the store lock.
@@ -162,13 +162,13 @@ func openMode(dir string, mode int) (*Store, error) {
 		}
 		return nil, err
 	}
-	return &Store{Dir: dir, lock: f, exclusive: mode == localfile.Exclusive, syncDirectory: syncDir}, nil
+	return &Store{Dir: dir, lock: f, exclusive: mode == localfile.Exclusive}, nil
 }
 
 // Close releases the process lock.
-func (s *Store) Close() error  { return s.lock.Close() }
-func syncDir(dir string) error { return durablefile.SyncDir(dir) }
-func validID(id string) bool   { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
+func (s *Store) Close() error { return s.lock.Close() }
+
+func validID(id string) bool { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 
 // Every mutation opens its own Store and CheckPending uses a separate reader.
 // Docker Desktop file sharing can return ENOENT for an enumerated record while
@@ -188,7 +188,7 @@ func (s *Store) Save(r *Record) error {
 	}
 	recordPublication.Lock()
 	defer recordPublication.Unlock()
-	return durablefile.Replace(filepath.Join(s.Dir, r.ID+".json"), ".record-", b, s.syncDirectory)
+	return durablefile.Replace(filepath.Join(s.Dir, r.ID+".json"), ".record-", b, s.afterChange)
 }
 
 // Records lists all operations; malformed entries fail closed.

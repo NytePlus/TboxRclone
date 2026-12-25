@@ -4,13 +4,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestReplacePublicationAndSyncFailure(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "record.json")
-	if err := Replace(target, ".record-", []byte("old"), SyncDir); err != nil {
+	if err := Replace(target, ".record-", []byte("old"), nil); err != nil {
 		t.Fatal(err)
 	}
 	failure := errors.New("directory sync failed")
@@ -56,7 +57,7 @@ func TestConcurrentPublication(t *testing.T) {
 	for _, value := range []string{"first", "second"} {
 		go func() {
 			<-start
-			results <- Replace(target, ".record-", []byte(value), SyncDir)
+			results <- Replace(target, ".record-", []byte(value), nil)
 		}()
 	}
 	close(start)
@@ -78,5 +79,16 @@ func TestConcurrentPublication(t *testing.T) {
 func TestSyncDirRejectsMissingDirectory(t *testing.T) {
 	if err := SyncDir(filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Fatal("missing directory accepted")
+	}
+}
+
+func TestDirectorySyncContract(t *testing.T) {
+	err := SyncDir(t.TempDir())
+	if runtime.GOOS == "windows" {
+		if !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("expected explicit unsupported directory sync, got %v", err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
 	}
 }

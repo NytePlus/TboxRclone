@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nyte/TboxRclone/internal/sjtu/ownership"
 	"github.com/rclone/rclone/fs/config/configmap"
 )
 
@@ -21,7 +22,7 @@ const contractRoot = "codex-api-lab/local-contract"
 // contacting the server before we install the test TLS transport.
 func capabilityFS(t *testing.T, sim *contractSMH, overrides configmap.Simple) *Fs {
 	t.Helper()
-	dir := t.TempDir()
+	dir := ownership.TestDir(t)
 	state := filepath.Join(dir, "state")
 	token := filepath.Join(dir, "token")
 	if err := os.Mkdir(state, 0700); err != nil {
