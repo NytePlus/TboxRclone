@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -125,17 +126,29 @@ func TestStageKilledBeforeEOF(t *testing.T) {
 			if err := s.Save(r); err != nil {
 				return err
 			}
-			return syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			self, err := os.FindProcess(os.Getpid())
+			if err != nil {
+				return err
+			}
+			return self.Kill()
 		}})
-		t.Fatal("expected SIGKILL", err)
+		t.Fatal("expected abrupt termination", err)
 	}
 	dir := filepath.Join(t.TempDir(), "state")
 	child := exec.Command(os.Args[0], "-test.run=^TestStageKilledBeforeEOF$")
 	child.Env = append(os.Environ(), "TBOX_TEST_KILL_STAGE="+dir)
 	err := child.Run()
 	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+	if !errors.As(err, &exit) {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		// Process.Kill calls TerminateProcess with exit code 1.
+		if exit.ExitCode() != 1 {
+			t.Fatal(exit)
+		}
+	} else if exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatal(exit)
 	}
 	s, err := journal.Open(dir)
 	if err != nil {
