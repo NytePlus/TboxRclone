@@ -58,19 +58,24 @@ func send(client *http.Client, address string, body string) error {
 }
 func held(t *testing.T, p *Proxy) Event {
 	t.Helper()
+	return waitPhase(t, p, "held")
+}
+
+func waitPhase(t *testing.T, p *Proxy, phase string) Event {
+	t.Helper()
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		for _, e := range p.Events(0) {
-			if e.Phase == "held" {
+			if e.Phase == phase {
 				return e
 			}
 		}
 		select {
 		case <-deadline.C:
-			t.Fatal("response was not held")
+			t.Fatalf("missing %s event: %+v", phase, p.Events(0))
 		case <-ticker.C:
 		}
 	}
@@ -160,6 +165,9 @@ func TestObserveTagsRequestWithoutChangingResponse(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusCreated || resp.Header.Get("X-Origin") != "yes" || string(body) != "ok" {
 		t.Fatalf("status=%d header=%q body=%q err=%v", resp.StatusCode, resp.Header.Get("X-Origin"), body, err)
 	}
+	// The client can read the last byte before response.Write returns to
+	// the proxy and it records the completion of the forward.
+	waitPhase(t, p, "forwarded")
 	events := p.Events(0)
 	if len(events) < 3 || events[0].Rule == "" || events[len(events)-1].Phase != "forwarded" || events[len(events)-1].Rule == "" {
 		t.Fatalf("observe events=%+v", events)
