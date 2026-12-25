@@ -14,7 +14,7 @@
 ## 写入与恢复
 
 - 写入默认关闭。仅在明确配置 `lab_writes=true` 的隔离远端启用实验写入。启动命令中的远端根（例如 `sjtu:mac_cloud/`）同时是写权限边界；写入、覆盖、移动、删除及其 journal 恢复都只能作用于该目录及其后代。`sjtu:` 空根始终禁止写入。
-- 输入先进入受 journal 管理的 spool，再初始化分片会话、上传、confirm，并独立读取云端完整内容核对 SHA-256。
+- 上传分片前先持久化对应内容和摘要，完整输入核对通过才允许 confirm。默认 fast 使用云端原生 CRC64 检测传输差错。CRC64 不提供密码学完整性保障，需要对远端全部字节核对 SHA-256 时使用 strict。
 - `DurableFileSpool` 保存输入副本；`SourceFileSpool` 只保存源路径和身份信息，每次打开或恢复都会重新核对设备号、inode、大小、mtime 和 SHA-256。源文件缺失、被替换或内容变化时拒绝继续。
 - `SourceFileSpool` 的源文件归调用方所有。TboxRclone 不会在云端 confirm 和独立内容核对完成前删除源文件，也不会替调用方自动删除源文件。
 - 失败、结果未知和未完成操作会保留 journal 与 spool。恢复是显式操作，不承诺 Finder 自动继续。

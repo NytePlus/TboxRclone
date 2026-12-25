@@ -22,6 +22,7 @@ max_upload = 8G
 max_spool = 16G
 request_timeout = 2m
 read_chunk_size = 16M
+verify_mode = fast
 verify_concurrency = 4
 read_retries = 2
 read_retry_delay = 200ms
@@ -69,7 +70,9 @@ python3 scripts/mount-webdav-macos.py unmount
 - 服务器核对标准长度和 WebDAVFS 提供的 `X-Expected-Entity-Length`。收到的字节不足或过多时，流式 PUT 会中止。没有任何长度声明、以正常 EOF 结束的流无法与有意上传的小文件区分。
 - Finder 可以先单独创建空文件，再上传正文。取消后如看到零字节占位文件，先核对云端大小和本地原件，再决定是否移入回收站。替换操作也可能先移走旧文件，重要内容请另用新文件名上传，校验后再处理旧版。
 - 如果界面提示文件正在使用，先关闭占用程序，再检查未决记录。没有正在写入或待恢复的任务时，可以按上节正常卸载并重新挂载以刷新视图。不要强制卸载、清空回收站或删除 journal 来解锁。
-- 上传提交后仍会完整读取云端内容。分段请求绑定同一 ETag 并按原始字节顺序计算 SHA-256。单段读不完时可减小 `read_chunk_size`。已经提交但校验未完成的任务应先做只读对账，不要重发提交。
+- 新上传默认使用 `fast`。每片写入 Journal 后才上传，服务端返回分片 CRC64 时必须与本地一致。Confirm 携带整文件 CRC64，成功后检查上传会话、目标、长度、ETag 和云端 CRC64。Info 缺少 CRC64 时读取首字节响应头，空文件读取空响应。仍缺失或不匹配则报错，保留 Journal，禁止重发 Confirm。
+- `strict` 会在提交后完整读取云端内容。分段请求绑定同一 ETag 并按原始字节顺序计算 SHA-256。单段读不完时可减小 `read_chunk_size`。已提交但校验未完成的任务应先做只读对账。
+- 模式只影响新任务。旧版 Journal 缺少模式时按 strict 恢复。fast 中断后如果分片 PUT 的回执丢失，服务端列表无法提供 CRC64，恢复时会重新发送该编号的相同分片。明确的 HTTP 400 BadCrc64 记录为 Rejected，保留本地数据。
 - 大文件写入时，macOS 可能在后台仍上传分片时返回成功。保留本地原件，等对应记录进入 `Committed` 并核对大小后再断开挂载、删除源文件或覆盖同名目标。先前创建的空文件也可能有单独的成功记录。
 
 ## 状态所有权

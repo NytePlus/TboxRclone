@@ -2,8 +2,6 @@ package journal
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -76,12 +74,30 @@ func (p *PartPipeline) stage(ctx context.Context, s *Store, r *Record, f *os.Fil
 	if err := s.syncDirectory(s.Dir); err != nil {
 		return 0, err
 	}
+	// Hash the file in order on a separate worker while the producer
+	// writes and hashes parts. Pipe.Write releases its input after the copy.
+	// Always join before publishing the digest, including on short input.
+	var wholeWriter io.Writer = measuredHash{whole, &p.WholeTime}
+	if r.VerifyMode == VerifyFast {
+		reader, writer := io.Pipe()
+		done := make(chan struct{})
+		go func(dst io.Writer) {
+			defer close(done)
+			_, err := io.CopyBuffer(dst, reader, make([]byte, 256<<10))
+			reader.CloseWithError(err)
+		}(wholeWriter)
+		defer func() {
+			writer.Close()
+			<-done
+		}()
+		wholeWriter = writer
+	}
 	var total int64
 	buf := make([]byte, 256<<10)
 	for total < size {
 		length := min(size-total, p.PartSize)
-		part := sha256.New()
-		n, err := io.CopyBuffer(io.MultiWriter(out, measuredHash{whole, &p.WholeTime}, measuredHash{part, &p.PartTime}), io.LimitReader(in, length), buf)
+		part := NewDigest(r.VerifyMode)
+		n, err := io.CopyBuffer(io.MultiWriter(wholeWriter, out, measuredHash{part, &p.PartTime}), io.LimitReader(in, length), buf)
 		total += n
 		if err != nil {
 			return total, err
@@ -95,7 +111,7 @@ func (p *PartPipeline) stage(ctx context.Context, s *Store, r *Record, f *os.Fil
 		if err = ctx.Err(); err != nil {
 			return total, err
 		}
-		r.Parts = append(r.Parts, Part{Number: len(r.Parts) + 1, Size: n, SHA256: hex.EncodeToString(part.Sum(nil))})
+		r.Parts = append(r.Parts, Part{Number: len(r.Parts) + 1, Size: n, SHA256: part.SHA256(), CRC64: part.CRC64()})
 		if err = p.Ready(r); err != nil {
 			return total, err
 		}
@@ -128,7 +144,7 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 	if s.MaxSpoolBytes != 0 {
 		output = &boundedSpool{f: f, remaining: reserved, atLimit: reserved == max}
 	}
-	h := sha256.New()
+	h := NewDigest(r.VerifyMode)
 	var n int64
 	input := &contextReader{ctx, in}
 	if d.pipeline != nil {
@@ -159,7 +175,7 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 		return e
 	}
 	r.Size = n
-	r.SHA256 = hex.EncodeToString(h.Sum(nil))
+	r.SHA256, r.CRC64 = h.SHA256(), h.CRC64()
 	if e = s.syncDirectory(s.Dir); e != nil {
 		return e
 	}
@@ -217,9 +233,9 @@ func (DurableFileSpool) Open(s *Store, r *Record) (SpoolReader, error) {
 }
 
 func verifyFile(f *os.File, r *Record) error {
-	h := sha256.New()
+	h := NewDigest(r.VerifyMode)
 	n, e := io.Copy(h, f)
-	if e != nil || n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
+	if e != nil || n != r.Size || h.SHA256() != r.SHA256 || h.CRC64() != r.CRC64 {
 		return errors.New("spool checksum mismatch")
 	}
 	_, e = f.Seek(0, io.SeekStart)

@@ -60,6 +60,9 @@ func check(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	if r.State != "CommitSent" && r.State != "Unknown" {
 		return errors.New("operation has no submitted commit; retained for explicit recovery")
 	}
+	if !r.ValidVerification() {
+		return errors.New("invalid journal verification mode or CRC64")
+	}
 	if r.ConfirmKey == "" {
 		return errors.New("missing upload session identity")
 	}
@@ -88,16 +91,35 @@ func check(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 		return errors.New("remote size differs; possible concurrent change")
 	}
 	start := time.Now()
-	digest, e := c.ContentSHA256(ctx, r.Path, info)
-	if e != nil {
-		return e
+	if r.VerifyMode == journal.VerifyFast {
+		if info.Type == "dir" || (r.ConfirmETag != "" && r.ConfirmETag != info.ETag) || (r.ConfirmCRC64 != "" && r.ConfirmCRC64 != r.CRC64) {
+			return errors.New("confirmed object identity or CRC64 mismatch")
+		}
+		crc, err := c.ObjectCRC64(ctx, r.Path, info)
+		if err != nil {
+			return err
+		}
+		if crc != r.CRC64 {
+			return errors.New("remote CRC64 mismatch; local copy preserved")
+		}
+		r.RemoteCRC64 = crc
+		if fresh != nil && info.CRC64 == "" && r.Size > 0 {
+			fresh.Readback = 1
+		}
+	} else {
+		digest, err := c.ContentSHA256(ctx, r.Path, info)
+		if err != nil {
+			return err
+		}
+		if digest != r.SHA256 {
+			return errors.New("remote content differs; local copy preserved")
+		}
+		if fresh != nil {
+			fresh.Readback = r.Size
+		}
 	}
 	if fresh != nil {
 		fresh.Remote = time.Since(start)
-		fresh.Readback = r.Size
-	}
-	if digest != r.SHA256 {
-		return errors.New("remote content differs; local copy preserved")
 	}
 	// Remote verification can take arbitrarily long. The local source may have
 	// changed since the initial check, even with its size and mtime preserved.

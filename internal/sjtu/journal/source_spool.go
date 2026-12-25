@@ -2,8 +2,6 @@ package journal
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -72,7 +70,7 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 	if err = reader.validate(); err != nil {
 		return err
 	}
-	h := sha256.New()
+	h := NewDigest(r.VerifyMode)
 	n, err := io.Copy(h, &contextReader{ctx, io.NewSectionReader(reader, 0, r.Size)})
 	if err != nil {
 		return err
@@ -83,7 +81,7 @@ func (sp SourceFileSpool) Prepare(ctx context.Context, s *Store, r *Record, _ io
 	if err = reader.validate(); err != nil {
 		return err
 	}
-	r.SHA256 = hex.EncodeToString(h.Sum(nil))
+	r.SHA256, r.CRC64 = h.SHA256(), h.CRC64()
 	// A second validated pass also checks the recorded digest before publication.
 	verified, err := sp.Open(s, r)
 	if err != nil {
@@ -108,12 +106,12 @@ func (SourceFileSpool) Open(_ *Store, r *Record) (SpoolReader, error) {
 	if err = reader.validate(); err != nil {
 		return fail(err)
 	}
-	h := sha256.New()
+	h := NewDigest(r.VerifyMode)
 	n, err := io.Copy(h, io.NewSectionReader(reader, 0, r.Size))
 	if err != nil {
 		return fail(err)
 	}
-	if n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
+	if n != r.Size || h.SHA256() != r.SHA256 || h.CRC64() != r.CRC64 {
 		return fail(errors.New("source checksum mismatch"))
 	}
 	if err = reader.validate(); err != nil {

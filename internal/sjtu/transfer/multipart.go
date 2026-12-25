@@ -3,8 +3,6 @@ package transfer
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -79,6 +77,9 @@ func Start(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	if r.State != "Prepared" || r.Size < 0 {
 		return errors.New("multipart requires a prepared upload")
 	}
+	if !r.ValidVerification() {
+		return errors.New("invalid journal verification mode or CRC64")
+	}
 	data, err := s.Data(r)
 	if err != nil {
 		return err
@@ -93,11 +94,11 @@ func Start(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	r.Parts = nil
 	for n := 1; n <= int(count); n++ {
 		size := min(partSize, r.Size-int64(n-1)*partSize)
-		h := sha256.New()
+		h := journal.NewDigest(r.VerifyMode)
 		if _, err = io.Copy(h, io.NewSectionReader(data, int64(n-1)*partSize, size)); err != nil {
 			return err
 		}
-		r.Parts = append(r.Parts, journal.Part{Number: n, Size: size, SHA256: hex.EncodeToString(h.Sum(nil))})
+		r.Parts = append(r.Parts, journal.Part{Number: n, Size: size, SHA256: h.SHA256(), CRC64: h.CRC64()})
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -142,6 +143,9 @@ func Resume(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	if r.State != "Uploading" || r.UploadID == "" || r.ConfirmKey == "" || r.UploadPath == "" || r.PartSize < defaults.MinMultipartPartSize || r.PartSize > defaults.MaxMultipartPartSize || r.Size < 0 {
 		return errors.New("operation is not a resumable multipart upload")
 	}
+	if !r.ValidVerification() {
+		return errors.New("invalid journal verification mode or CRC64")
+	}
 	data, err := s.Data(r)
 	if err != nil {
 		return err
@@ -154,11 +158,11 @@ func Resume(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	}
 	for i, p := range r.Parts {
 		size := min(partSize, r.Size-int64(i)*partSize)
-		h := sha256.New()
+		h := journal.NewDigest(r.VerifyMode)
 		if _, err = io.Copy(h, io.NewSectionReader(data, int64(i)*partSize, size)); err != nil {
 			return err
 		}
-		if p.Number != i+1 || p.Size != size || p.SHA256 != hex.EncodeToString(h.Sum(nil)) {
+		if p.Number != i+1 || p.Size != size || p.SHA256 != h.SHA256() || p.CRC64 != h.CRC64() || (p.RemoteCRC64 != "" && p.RemoteCRC64 != p.CRC64) {
 			return errors.New("part journal does not match immutable spool")
 		}
 	}
@@ -183,10 +187,10 @@ func Resume(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 		if int64(p.Size) != local.Size || p.ETag == "" || (local.ETag != "" && local.ETag != p.ETag) {
 			return errors.New("remote part differs from journal; spool retained")
 		}
-		// A unique upload ID is owned by this controlled client. If the PUT
-		// response was lost, the server's part listing is the durable receipt;
-		// adopting it avoids retransmitting bytes already stored remotely.
-		if local.ETag == "" {
+		// Only strict mode can adopt a lost receipt from the listing:
+		// it verifies the full object later. Fast re-sends that numbered
+		// part because the listing does not include the native checksum.
+		if local.ETag == "" && r.VerifyMode != journal.VerifyFast {
 			r.Parts[p.Number-1].ETag = p.ETag
 			adopted = true
 		}
@@ -254,7 +258,10 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 					tag, e := putChecked(groupCtx, c, u, data, r.PartSize, part)
 					mu.Lock()
 					if e == nil {
-						r.Parts[n-1].ETag = tag
+						r.Parts[n-1].ETag = tag.ETag
+						if part.CRC64 != "" {
+							r.Parts[n-1].RemoteCRC64 = tag.CRC64
+						}
 						e = s.Save(r)
 					}
 					if e != nil {
@@ -292,7 +299,7 @@ func commit(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 		return err
 	}
 	for _, p := range r.Parts {
-		if p.ETag == "" {
+		if p.ETag == "" || (r.VerifyMode == journal.VerifyFast && (p.CRC64 == "" || p.RemoteCRC64 != "" && p.RemoteCRC64 != p.CRC64)) {
 			return smh.ErrProtocol
 		}
 	}
@@ -326,21 +333,28 @@ func commit(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	if !r.ValidVerification() {
+		return errors.New("invalid journal verification mode or CRC64")
+	}
+	body := map[string]string{}
+	if r.VerifyMode == journal.VerifyFast {
+		body["crc64"] = r.CRC64
+	}
 	r.State = "CommitSent"
 	if err = s.Save(r); err != nil {
 		return err
 	}
 	start = time.Now()
 	var confirmed smh.Item
-	err = c.JSON(ctx, "POST", "file", r.ConfirmKey, url.Values{"confirm": {"1"}, "conflict_resolution_strategy": {strategy(r)}}, struct{}{}, &confirmed)
+	err = c.JSON(ctx, "POST", "file", r.ConfirmKey, url.Values{"confirm": {"1"}, "conflict_resolution_strategy": {strategy(r)}}, body, &confirmed)
 	if t != nil {
 		t.Confirm = time.Since(start)
 	}
 	if err != nil {
-		// A received 409 is an explicit refusal to publish the duplicate. The
-		// confirmation result is only ambiguous when its response is lost or
-		// otherwise cannot establish whether the server committed it.
-		if smh.IsStatus(err, 409) {
+		// Conflict and BadCrc64 are explicit refusals. Other outcomes
+		// remain reserved for read-only reconciliation.
+		var rejection *smh.Error
+		if smh.IsStatus(err, 409) || (r.VerifyMode == journal.VerifyFast && errors.As(err, &rejection) && rejection.Status == 400 && rejection.Code == "BadCrc64") {
 			r.State = "Rejected"
 			return errors.Join(err, s.Save(r))
 		}
@@ -349,6 +363,13 @@ func commit(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	}
 	if strings.Join(confirmed.Path, "/") != r.Path || int64(confirmed.Size) != r.Size {
 		return smh.ErrUnknown
+	}
+	if r.VerifyMode == journal.VerifyFast {
+		r.ConfirmCRC64 = confirmed.CRC64.String()
+		r.ConfirmETag = confirmed.ETag
+		if err = s.Save(r); err != nil {
+			return err
+		}
 	}
 	if t != nil {
 		return recovery.CheckFresh(ctx, s, c, r, &t.Fresh)

@@ -49,18 +49,21 @@ func (p *checkedPart) Read(b []byte) (int, error) {
 	}
 	return n, err
 }
-func putChecked(ctx context.Context, c *smh.Client, u smh.Upload, data io.ReaderAt, step int64, part journal.Part) (string, error) {
+func putChecked(ctx context.Context, c *smh.Client, u smh.Upload, data io.ReaderAt, step int64, part journal.Part) (smh.PartReceipt, error) {
 	reader := &checkedPart{src: io.NewSectionReader(data, int64(part.Number-1)*step, part.Size), h: sha256.New(), left: part.Size, want: part.SHA256}
-	tag, err := c.PutPart(ctx, u, part.Number, reader, part.Size)
+	tag, err := c.PutPartReceipt(ctx, u, part.Number, reader, part.Size)
 	if err == nil && part.Size > 0 && !reader.valid.Load() {
-		return "", errors.New("part was not completely read")
+		return smh.PartReceipt{}, errors.New("part was not completely read")
+	}
+	if err == nil && part.CRC64 != "" && tag.CRC64 != "" && tag.CRC64 != part.CRC64 {
+		return smh.PartReceipt{}, errors.New("remote part CRC64 mismatch")
 	}
 	return tag, err
 }
 
 type receipt struct {
 	number int
-	tag    string
+	tag    smh.PartReceipt
 	err    error
 }
 
@@ -93,7 +96,10 @@ func Pipeline(ctx context.Context, s *journal.Store, c *smh.Client, scope, path 
 			return
 		}
 		part := &current.Parts[result.number-1]
-		part.ETag = result.tag
+		part.ETag = result.tag.ETag
+		if part.CRC64 != "" {
+			part.RemoteCRC64 = result.tag.CRC64
+		}
 		t.Uploaded += part.Size
 	}
 	stage := &journal.PartPipeline{PartSize: step}

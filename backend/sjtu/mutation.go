@@ -27,6 +27,9 @@ func (f *Fs) BeginMutation(ctx context.Context) (*MutationSession, error) {
 		release()
 		return nil, err
 	}
+	if f.Opt.VerifyMode != "" {
+		store.VerifyMode = f.Opt.VerifyMode
+	}
 	store.MaxSpoolBytes = int64(f.Opt.MaxSpool)
 	writeRoot, err := f.writeRoot()
 	if err != nil {

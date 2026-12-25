@@ -56,7 +56,7 @@ C-006 改验单个 Finder 客户端的顺序保存和自身重叠请求：操作
 
 ## 实验性顺序覆盖
 
-`lab_writes=true` 且 `lab_overwrite=true` 时，隔离实验根允许顺序覆盖已有文件。默认仍拒绝覆盖。首次新建使用 ask，覆盖的 multipart 初始化和确认使用持久记录的 overwrite 意图；旧日志未记录 overwrite 时仍按 ask 恢复。新内容先完整 spool，再记录旧 ETag/大小，上传完毕后重新核对旧身份，然后提交；不删除旧路径。该核对不是 CAS，依赖无外部写入约束。确认后仍完整下载核对 SHA-256，确认丢响应只读对账。
+`lab_writes=true` 且 `lab_overwrite=true` 时，隔离实验根允许顺序覆盖已有文件。默认仍拒绝覆盖。首次新建使用 ask，覆盖的 multipart 初始化和确认使用持久记录的 overwrite 意图；旧日志未记录 overwrite 时仍按 ask 恢复。在初始化前记录旧 ETag 和大小，上传完毕后重新核对旧身份，然后提交；不删除旧路径。该核对不是 CAS，依赖无外部写入约束。确认后按 Journal 的校验模式核对云端 CRC64 或完整回读 SHA-256，确认丢响应只读对账。
 
 取消已初始化但尚未提交的覆盖时，只删除上传会话。会话消失后，仅当原路径仍保留旧 ETag/大小才记 Aborted；旧文件缺失或变化则保留 AbortUnknown 和新 spool。提交后的取消仍先对账，不撤销正式文件。
 

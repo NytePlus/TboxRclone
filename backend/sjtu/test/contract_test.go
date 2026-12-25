@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash/crc64"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,10 @@ import (
 	"github.com/nyte/TboxRclone/backend/sjtu"
 	"github.com/rclone/rclone/fstest/fstests"
 )
+
+func nativeChecksum(b []byte) string {
+	return strconv.FormatUint(crc64.Checksum(b, crc64.MakeTable(crc64.ECMA)), 10)
+}
 
 type contractNode struct {
 	path     string
@@ -84,7 +89,7 @@ func (s *contractSMH) item(n *contractNode) map[string]any {
 	}
 	return map[string]any{
 		"name": name, "path": strings.Split(n.path, "/"), "type": typ,
-		"size": len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
+		"crc64": nativeChecksum(n.data), "size": len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
 		"modificationTime": n.modified,
 	}
 }
@@ -144,7 +149,7 @@ func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p 
 	case r.Method == http.MethodPost && q.Has("renew"):
 		s.renewUpload(w, r, p)
 	case r.Method == http.MethodPost && q.Has("confirm"):
-		s.confirmUpload(w, p)
+		s.confirmUpload(w, r, p)
 	case r.Method == http.MethodGet && q.Has("upload"):
 		s.uploadState(w, p)
 	case r.Method == http.MethodGet:
@@ -267,11 +272,12 @@ func (s *contractSMH) putPart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.parts[number] = b
+	w.Header().Set("X-Amz-Hash-Crc64ecma", nativeChecksum(b))
 	w.Header().Set("ETag", fmt.Sprintf("\"part-%d\"", number))
 	w.WriteHeader(http.StatusOK)
 }
 
-func (s *contractSMH) confirmUpload(w http.ResponseWriter, id string) {
+func (s *contractSMH) confirmUpload(w http.ResponseWriter, r *http.Request, id string) {
 	u := s.uploads[id]
 	if u == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"code": "NotFound"})
@@ -289,6 +295,11 @@ func (s *contractSMH) confirmUpload(w http.ResponseWriter, id string) {
 	var data []byte
 	for _, number := range numbers {
 		data = append(data, u.parts[number]...)
+	}
+	var body map[string]string
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body["crc64"] != nativeChecksum(data) {
+		writeJSON(w, 400, map[string]string{"code": "BadCrc64"})
+		return
 	}
 	hash := sha256.Sum256(data)
 	n := &contractNode{path: u.path, data: data, etag: hex.EncodeToString(hash[:]), modified: time.Now().UTC()}

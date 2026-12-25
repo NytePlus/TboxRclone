@@ -39,10 +39,10 @@ func contentFixture(t *testing.T, data []byte, customize func(*http.Request, *ht
 }
 
 func TestVerifyOrderedRangesAndRetry(t *testing.T) {
-	data := []byte("abcdeFGHIJ12345klmnoPQRST67")
+	data := []byte("abcdeFGHIJ12345klmnoPQRST67890abcdeFGHIJ")
 	var mu sync.Mutex
 	calls := map[int]int{}
-	nextTwo := make(chan struct{}, 2)
+	ahead := make(chan struct{})
 	var firstPending atomic.Bool
 	firstPending.Store(true)
 	c, item := contentFixture(t, data, func(req *http.Request, resp *http.Response, start int) {
@@ -52,23 +52,20 @@ func TestVerifyOrderedRangesAndRetry(t *testing.T) {
 		mu.Unlock()
 		switch start {
 		case 0:
-			for range 2 {
-				select {
-				case <-nextTwo:
-				case <-req.Context().Done():
-					return
-				}
+			select {
+			case <-ahead:
+			case <-req.Context().Done():
+				return
 			}
 			firstPending.Store(false)
-		case 5, 10:
+		case 5:
 			if attempt == 1 {
-				nextTwo <- struct{}{}
-			}
-			if start == 5 && attempt == 1 {
 				resp.Body = io.NopCloser(bytes.NewReader([]byte("bad")))
 			}
+		case 25:
+			close(ahead) // sixth range completed before the first, with three workers
 		default:
-			if firstPending.Load() {
+			if start >= 30 && firstPending.Load() {
 				t.Error("read past verification window")
 			}
 		}

@@ -77,14 +77,15 @@ func (n *Int64) UnmarshalJSON(b []byte) error {
 
 // Item is a file or directory; ETag is an opaque validator, not an MD5 hash.
 type Item struct {
-	Name     string    `json:"name"`
-	Path     []string  `json:"path"`
-	Type     string    `json:"type"`
-	Size     Int64     `json:"size"`
-	ETag     string    `json:"eTag"`
-	CAS      string    `json:"contentCas"`
-	Inode    string    `json:"inode"`
-	Modified time.Time `json:"modificationTime"`
+	CRC64    json.Number `json:"crc64,omitempty"`
+	Name     string      `json:"name"`
+	Path     []string    `json:"path"`
+	Type     string      `json:"type"`
+	Size     Int64       `json:"size"`
+	ETag     string      `json:"eTag"`
+	CAS      string      `json:"contentCas"`
+	Inode    string      `json:"inode"`
+	Modified time.Time   `json:"modificationTime"`
 }
 
 // Upload contains short-lived data-plane credentials; never persist or log it.
@@ -335,7 +336,7 @@ func readErrorCode(body io.Reader) string {
 		return ""
 	}
 	for _, r := range envelope.Code {
-		if r < 'A' || r > 'Z' && (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
 			return ""
 		}
 	}

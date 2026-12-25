@@ -102,7 +102,11 @@ func run() error {
 	output := flag.String("output", "", "fresh evidence JSON")
 	space := flag.String("space-file", "/secrets/space.json", "space identifiers")
 	token := flag.String("token-file", "/secrets/user-token", "user token file")
+	verifyMode := flag.String("verify-mode", defaults.VerifyMode, "fast or strict")
 	flag.Parse()
+	if !journal.ValidMode(*verifyMode) {
+		return errors.New("invalid verification mode")
+	}
 	if !strings.HasPrefix(*root, "codex-api-lab/") || smh.ValidatePath(*root) != nil || !filepath.IsAbs(*state) || *output == "" {
 		return errors.New("fresh isolated root, absolute state and evidence output required")
 	}
@@ -157,6 +161,7 @@ func run() error {
 		return err
 	}
 	defer store.Close()
+	store.VerifyMode = *verifyMode
 	store.WriteRoot = *root
 	scope := c.Endpoint + "/" + c.Library + "/" + c.Space
 	started := time.Now()
@@ -172,7 +177,7 @@ func run() error {
 	meter.mu.Unlock()
 	err = transfer.StartWithRecovery(ctx, store, c, record)
 	finished := time.Now()
-	report := map[string]any{"scope": "direct SMH transfer engine, no rclone/WebDAV; includes confirm and independent full readback", "source": *source, "remote_path": record.Path, "bytes": record.Size, "sha256": record.SHA256, "operation_id": record.ID, "state": record.State, "started_at": started.UTC().Format(time.RFC3339Nano), "staging_seconds": staged.Sub(started).Seconds(), "transfer_and_verification_seconds": finished.Sub(staged).Seconds(), "total_seconds": finished.Sub(started).Seconds(), "bytes_per_second": float64(record.Size) / finished.Sub(started).Seconds(), "request_counts": meter.counts, "pass": err == nil && record.State == "Committed", "source_retained": true}
+	report := map[string]any{"scope": "direct SMH transfer engine, no rclone/WebDAV; includes confirm and verification", "verify_mode": record.VerifyMode, "source": *source, "remote_path": record.Path, "bytes": record.Size, "sha256": record.SHA256, "operation_id": record.ID, "state": record.State, "started_at": started.UTC().Format(time.RFC3339Nano), "staging_seconds": staged.Sub(started).Seconds(), "transfer_and_verification_seconds": finished.Sub(staged).Seconds(), "total_seconds": finished.Sub(started).Seconds(), "bytes_per_second": float64(record.Size) / finished.Sub(started).Seconds(), "request_counts": meter.counts, "pass": err == nil && record.State == "Committed", "source_retained": true}
 	report["request_timings"] = meter.timings
 	if err != nil {
 		report["error"] = err.Error()
