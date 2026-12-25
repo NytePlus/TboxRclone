@@ -1,0 +1,130 @@
+{
+  "commit": "396b03e",
+  "mode": "fast",
+  "bytes": 100000000000,
+  "part_MiB": 32,
+  "upload_concurrency": 10,
+  "gomaxprocs": 6,
+  "start_utc": "2026-12-25T07:06:07.195741+00:00",
+  "status": 201,
+  "parts": 2981,
+  "verified_part_crcs": 2981,
+  "sha256_fields": 0,
+  "crc64": {
+    "local": "3209704631145435158",
+    "confirm": "3209704631145435158",
+    "journal_remote": "3209704631145435158",
+    "independent_info": "3209704631145435158",
+    "previous_fixture": "3209704631145435158"
+  },
+  "readback_bytes": 0,
+  "elapsed_s": {
+    "staging": 864.095226748,
+    "whole_hash": 0.000603868,
+    "part_hash": 81.889760608,
+    "upload": 866.360670169,
+    "through_parts": 866.608759627,
+    "precommit": 0.0012670070000000001,
+    "confirm": 2.347186314,
+    "remote": 2.8379999999999998e-06,
+    "local_metadata": 9.621599999999999e-05,
+    "input_read": 29.149734858,
+    "preflight": 0.028715875000000002,
+    "final_info": 0.01630175,
+    "total": 869.097278725,
+    "source": 863.881663418375,
+    "response": 869.1780629483983
+  },
+  "MBps": {
+    "staging": 115.728,
+    "through_parts": 115.3923,
+    "response": 115.0512
+  },
+  "resources": {
+    "server": {
+      "cpu_s": 853.04,
+      "mean_cpu_cores": 0.9814,
+      "peak_sample_cores": 1.7735,
+      "hwm_MiB": 65.5546875,
+      "read_bytes": 37507072,
+      "write_bytes": 100875563008
+    },
+    "client": {
+      "cpu_s": 65.4,
+      "mean_cpu_cores": 0.0752,
+      "peak_sample_cores": 0.2258,
+      "hwm_MiB": 22.66015625,
+      "read_bytes": 581632,
+      "write_bytes": 847872
+    },
+    "mean_load1": 32.76,
+    "samples": 291,
+    "mean_staged_minus_acked": 9.89,
+    "peak_staged_minus_acked": 10
+  },
+  "milestones": [
+    {
+      "seconds": 60.039,
+      "acked_bytes": 6811549696
+    },
+    {
+      "seconds": 120.094,
+      "acked_bytes": 13690208256
+    },
+    {
+      "seconds": 180.17,
+      "acked_bytes": 20669530112
+    },
+    {
+      "seconds": 240.258,
+      "acked_bytes": 27615297536
+    },
+    {
+      "seconds": 300.339,
+      "acked_bytes": 34561064960
+    },
+    {
+      "seconds": 360.446,
+      "acked_bytes": 41540386816
+    },
+    {
+      "seconds": 420.562,
+      "acked_bytes": 48519708672
+    },
+    {
+      "seconds": 480.702,
+      "acked_bytes": 55465476096
+    },
+    {
+      "seconds": 540.857,
+      "acked_bytes": 62511906816
+    },
+    {
+      "seconds": 601.027,
+      "acked_bytes": 69424119808
+    },
+    {
+      "seconds": 661.21,
+      "acked_bytes": 76504104960
+    },
+    {
+      "seconds": 721.431,
+      "acked_bytes": 83382763520
+    },
+    {
+      "seconds": 781.708,
+      "acked_bytes": 90362085376
+    },
+    {
+      "seconds": 841.983,
+      "acked_bytes": 97106526208
+    }
+  ],
+  "prune": {
+    "seconds": 320.22835323773324,
+    "cpu_s": 237.76417299999997,
+    "hwm_mib": 18.8515625,
+    "read_bytes": 100000813056,
+    "write_bytes": 589824
+  }
+}
