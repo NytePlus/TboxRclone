@@ -78,7 +78,9 @@ jobs:
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           set -o pipefail
-          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(Rcat|CopyFileImmutable|MoveFileImmutable|CopyFileCopyDestImmutable|SyncCopyDestImmutable)' ./fs/operations ./fs/sync) 2>&1 | tee test-results/rcat.log
+          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(Rcat|CopyFileImmutable|MoveFileImmutable)' ./fs/operations) 2>&1 | tee test-results/rcat.log
+          # CopyDest requires server-side copy, which the local backend may lack.
+          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(CopyFile|Sync)CopyDestImmutable$' ./fs/operations ./fs/sync -remote=:memory:) 2>&1 | tee -a test-results/rcat.log
           for name in TestRcatInputFailurePreservesDestination TestCopyFileImmutable TestMoveFileImmutable TestCopyFileCopyDestImmutable TestSyncCopyDestImmutable; do
             grep -F -- "--- PASS: $name (" test-results/rcat.log
           done
