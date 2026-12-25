@@ -1,10 +1,18 @@
 # TboxRclone
 
-TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接运行原生 WebDAV 服务并使用系统文件管理器挂载，日常使用可独立于 Docker。
+TboxRclone 是内置交大云盘实验性后端的完整定制版 rclone。它注册固定上游版本在当前平台和构建选项下提供的全部后端与命令。运行 `tboxrclone help backends` 和 `tboxrclone help` 查看实际列表。
+
+**升级请使用本项目发布包或重新构建。** 定制版阻止 `selfupdate` 原地覆盖。其 `--check` 查询的是上游 rclone，`--output` 只能将不含 SJTU 的官方程序另存为新文件。
+
+macOS 用户可以直接运行原生 WebDAV 服务并使用系统文件管理器挂载，日常使用可独立于 Docker。
 
 想在 Linux 或 macOS 上直接拉取数据、上传新版本，可参考[不挂载，直接复制并核对文件](docs/verified-copies.md)。**同名等长的修改可能被默认复制跳过**，重要数据请按内容核对。
 
 用 `tboxrclone about sjtu:` 查看当前空间容量，添加 `--json` 可取得字节数。后端还支持读取 MIME 元数据和同空间服务端复制。上传默认保留可恢复的本地副本。轻量上传和整目录回收的条件见[后端能力与配置边界](docs/rclone-reuse.md)。
+
+## 首次使用
+
+[预览包安装、SHA-256 校验、交互配置与实验室服务器互传](docs/onboarding.md)涵盖 macOS 和 Linux 的 amd64、arm64。压缩包内可直接阅读 onboarding.md。可直接用项目版在不同后端间复制，也可用官方 rclone 连接本地 WebDAV。以下保留源码构建和显式配置方法。
 
 ## 构建 macOS 版本
 
@@ -73,7 +81,7 @@ max_active_mutations = 4
 
 **实验性内容：`lab_writes`、`lab_overwrite`、`lab_move` 和 `lab_delete` 控制尚未作为稳定产品能力发布的云端写入、覆盖、移动和删除功能。这四项默认必须全部保持为 `false`；了解风险并阅读[产品功能边界](docs/product-boundaries.md)后，可在专用目录中按需启用。启动命令中的 `sjtu:<remote-path>` 同时是唯一的写权限边界；首次启用写入时请选择 `sjtu:mac_cloud/` 这类非空远端根。**
 
-新上传默认使用 `verify_mode = fast`，通过云端原生 CRC64 检测传输差错。需要完整下载并比对 SHA-256 时设置 `verify_mode = strict`。fast 仅计算分片 CRC64，按顺序和实际长度合并整文件 CRC64。恢复沿用 Journal 中的校验方式，无模式的旧记录按 strict 处理。详见[运行配置](docs/runtime-configuration.md)。
+持久化上传默认使用 `verify_mode = fast`，通过云端原生 CRC64 检测传输差错。需要完整下载并比对 SHA-256 时设置 `verify_mode = strict`。fast 仅计算分片 CRC64，按顺序和实际长度合并整文件 CRC64。恢复沿用 Journal 中的校验方式，无模式的旧记录按 strict 处理。显式启用 simple 或 multipart 后，实际走流式路径的新文件始终完整回读并比对 SHA-256。详见[运行配置](docs/runtime-configuration.md)。
 
 ## 启动并挂载
 

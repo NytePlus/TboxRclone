@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [ready_for_review, review_requested]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      platforms:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: ${{ fromJSON(inputs.platforms || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     defaults:
       run:
         shell: bash
@@ -61,17 +66,22 @@ jobs:
         run: |
           set -o pipefail
           (cd third_party/rclone && go test -race -count=1 -timeout=12m -v ./cmd/serve/webdav ./vfs) 2>&1 | tee test-results/vfs.log
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            grep -F -- '--- PASS: TestWebDAVPartialOverwrite (' test-results/vfs.log
+          fi
           for test_name in TestPropfindBoundedListingsAndFreshNextRequest TestReadMetadataErrorStatus \
                            TestReadOpenFailureDoesNotSendSuccess TestDeferredReadHeadersPreserveBodylessResponses \
                            TestReadHandleChecksCapturedHash TestReadHandleKeepsCapturedObject; do
             grep -F -- "--- PASS: $test_name (" test-results/vfs.log
           done
-      - name: Rcat streaming regressions
+      - name: Streaming and immutable overwrite regressions
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           set -o pipefail
-          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^TestRcat' ./fs/operations) 2>&1 | tee test-results/rcat.log
-          grep -F -- '--- PASS: TestRcatInputFailurePreservesDestination (' test-results/rcat.log
+          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(Rcat|CopyFileImmutable|MoveFileImmutable|CopyFileCopyDestImmutable|SyncCopyDestImmutable)' ./fs/operations ./fs/sync) 2>&1 | tee test-results/rcat.log
+          for name in TestRcatInputFailurePreservesDestination TestCopyFileImmutable TestMoveFileImmutable TestCopyFileCopyDestImmutable TestSyncCopyDestImmutable; do
+            grep -F -- "--- PASS: $name (" test-results/rcat.log
+          done
       - name: Archive integration results even on failure
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
