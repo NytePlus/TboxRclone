@@ -49,7 +49,7 @@ rows = []
 report = {'scope':'code-driven performance experiment; not Finder acceptance', 'source':str(source),
           'size':size,'sha256':sha,'remote_root':remote,'cases':rows,'passed':False}
 tracked = ['internal/sjtu/journal/spool.go','backend/sjtu/object.go',
-           'internal/sjtu/transfer/multipart.go','internal/sjtu/recovery/recovery.go',
+           'internal/sjtu/transfer/multipart.go','internal/sjtu/transfer/pipeline.go','internal/sjtu/recovery/recovery.go',
            'internal/sjtu/smh/verify.go','internal/sjtu/smh/chunk.go','internal/sjtu/defaults/defaults.go',
            'scripts/performance/benchmark-webdav.py','docker-compose.performance.yml']
 (out/'code-identity.json').write_text(json.dumps({
@@ -71,7 +71,7 @@ try:
     for repetition in range(a.repeat):
         for mode in modes:
             name = f'{mode}-{repetition+1}.bin'
-            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=1800)
+            connection = http.client.HTTPConnection('127.0.0.1',8688,timeout=15000)
             connection.blocksize = 1 << 20
             begin = time.monotonic()
             try:

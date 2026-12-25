@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
@@ -58,10 +59,11 @@ func run() error {
 	if *prune != "" {
 		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
+		start := time.Now()
 		if e := s.PruneCommitted(ctx, *prune); e != nil {
 			return e
 		}
-		fmt.Printf("%s committed spool released; journal receipt retained\n", *prune)
+		fmt.Printf("%s committed spool released; journal receipt retained (cleanup=%s)\n", *prune, time.Since(start))
 		return nil
 	}
 	records, e := s.Records()

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
@@ -110,10 +111,7 @@ func Start(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 		// Explicit authentication, permission/quota, duplicate and rate-limit
 		// rejections issue no upload identity. Retain the input for retry while
 		// releasing the path. Ambiguous transport and server failures stay pending.
-		var rejected *smh.Error
-		if !errors.Is(err, smh.ErrUnknown) && errors.As(err, &rejected) &&
-			(rejected.Status == http.StatusUnauthorized || rejected.Status == http.StatusForbidden ||
-				rejected.Status == http.StatusConflict || rejected.Status == http.StatusTooManyRequests) {
+		if rejectedInit(err) {
 			r.State = "Rejected"
 			return errors.Join(err, s.Save(r))
 		}
@@ -253,7 +251,7 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 						continue
 					}
 					part := r.Parts[n-1]
-					tag, e := c.PutPart(groupCtx, u, n, io.NewSectionReader(data, int64(n-1)*r.PartSize, part.Size), part.Size)
+					tag, e := putChecked(groupCtx, c, u, data, r.PartSize, part)
 					mu.Lock()
 					if e == nil {
 						r.Parts[n-1].ETag = tag
@@ -285,6 +283,19 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	if err = ctx.Err(); err != nil {
 		return err
 	}
+	return commit(ctx, s, c, r, nil)
+}
+func commit(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, t *Timing) error {
+	start := time.Now()
+	var err error
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	for _, p := range r.Parts {
+		if p.ETag == "" {
+			return smh.ErrProtocol
+		}
+	}
 	if r.Overwrite {
 		// Defensive change detection under the exclusive-writer contract. This
 		// read is not a server CAS and cannot protect against external writers.
@@ -298,19 +309,33 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	}
 	// Revalidate the spool after all part reads and before publishing. In
 	// particular, a borrowed source may have changed while workers were active.
-	verified, verifyErr := s.Data(r)
-	if verifyErr != nil {
-		return verifyErr
+	if t == nil {
+		verified, verifyErr := s.Data(r)
+		if verifyErr != nil {
+			return verifyErr
+		}
+		if verifyErr = verified.Close(); verifyErr != nil {
+			return verifyErr
+		}
+	} else {
+		if err = t.VerifyLocal(s, r); err != nil {
+			return err
+		}
+		t.Precommit = time.Since(start)
 	}
-	if verifyErr = verified.Close(); verifyErr != nil {
-		return verifyErr
+	if err = ctx.Err(); err != nil {
+		return err
 	}
 	r.State = "CommitSent"
 	if err = s.Save(r); err != nil {
 		return err
 	}
+	start = time.Now()
 	var confirmed smh.Item
 	err = c.JSON(ctx, "POST", "file", r.ConfirmKey, url.Values{"confirm": {"1"}, "conflict_resolution_strategy": {strategy(r)}}, struct{}{}, &confirmed)
+	if t != nil {
+		t.Confirm = time.Since(start)
+	}
 	if err != nil {
 		// A received 409 is an explicit refusal to publish the duplicate. The
 		// confirmation result is only ambiguous when its response is lost or
@@ -325,6 +350,9 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	if strings.Join(confirmed.Path, "/") != r.Path || int64(confirmed.Size) != r.Size {
 		return smh.ErrUnknown
 	}
+	if t != nil {
+		return recovery.CheckFresh(ctx, s, c, r, &t.Fresh)
+	}
 	return recovery.Reconcile(ctx, s, c, r)
 }
 
@@ -335,4 +363,11 @@ func preferTransferError(current, candidate error) error {
 		return candidate
 	}
 	return current
+}
+
+func rejectedInit(err error) bool {
+	var rejected *smh.Error
+	return !errors.Is(err, smh.ErrUnknown) && errors.As(err, &rejected) &&
+		(rejected.Status == http.StatusUnauthorized || rejected.Status == http.StatusForbidden ||
+			rejected.Status == http.StatusConflict || rejected.Status == http.StatusTooManyRequests)
 }

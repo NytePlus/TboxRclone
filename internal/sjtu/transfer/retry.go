@@ -15,20 +15,23 @@ import (
 // reconciled by reads; an ambiguous initialization requires explicit
 // investigation and is never retried.
 func StartWithRecovery(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record) error {
-	return startWithRecovery(ctx, s, c, r, func(ctx context.Context, delay time.Duration) error {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timer.C:
-			return nil
-		}
-	})
+	return startWithRecovery(ctx, s, c, r, waitRetry)
+}
+func waitRetry(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 func startWithRecovery(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, wait func(context.Context, time.Duration) error) error {
-	err := Start(ctx, s, c, r)
+	return retry(ctx, s, c, r, Start(ctx, s, c, r), wait)
+}
+func retry(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, err error, wait func(context.Context, time.Duration) error) error {
 	retries, baseDelay := c.TransferRetries, c.TransferRetryDelay
 	if retries == 0 && baseDelay == 0 {
 		retries, baseDelay = defaults.TransferRetries, defaults.TransferRetryDelay
