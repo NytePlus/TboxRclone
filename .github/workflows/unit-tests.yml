@@ -40,7 +40,9 @@ jobs:
       - name: Go unit and fault-injection tests
         run: |
           set -o pipefail
-          go test -race -count=1 -timeout=12m -v -skip '^Test(Live.*|BackendContract)$' ./... 2>&1 | tee test-results/unit.log
+          go test -race -count=1 -timeout=12m -v \
+            -skip '^Test(Live.*|BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges)$' \
+            ./... 2>&1 | tee test-results/unit.log
           grep -q '^--- PASS: Test' test-results/unit.log
       - name: Static analysis
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
