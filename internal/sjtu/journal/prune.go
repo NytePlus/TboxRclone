@@ -30,6 +30,10 @@ func (s *Store) PruneCommitted(ctx context.Context, id string) error {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
+		if r.Kind == "copy" || r.Kind == "purge" {
+			// A metadata-only intent has no local payload to remove.
+			return nil
+		}
 		if !r.SpoolReleased {
 			// Corrupt or unexpectedly missing content needs diagnosis, not cleanup.
 			f, err := s.Data(&r)

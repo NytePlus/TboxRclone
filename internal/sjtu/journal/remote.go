@@ -1,0 +1,50 @@
+package journal
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
+)
+
+// BeginCopy records source identity, not a local copy of its bytes. As for a
+// move, OldETag describes the version at SourcePath before the request.
+func (s *Store) BeginCopy(ctx context.Context, scope, source, target, etag, crc64 string, size int64, overwrite bool) (*Record, error) {
+	if source == "" || cloudpath.Key(source) == cloudpath.Key(target) || etag == "" || size < 0 {
+		return nil, errors.New("missing copy source identity")
+	}
+	return s.beginRemote(ctx, &Record{Scope: scope, Kind: "copy", SourcePath: source, Path: target,
+		OldETag: etag, SourceCRC64: crc64, Size: size, Overwrite: overwrite})
+}
+
+// beginRemote publishes an intent before the only permitted submission. No
+// spool is created. A crash after this point must never trigger blind replay.
+func (s *Store) beginRemote(ctx context.Context, r *Record) (*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	paths := []string{r.Path}
+	if r.SourcePath != "" {
+		paths = append(paths, r.SourcePath)
+	}
+	for _, p := range paths {
+		if !cloudpath.Descendant(s.WriteRoot, p) {
+			return nil, errors.New("remote intent requires a descendant of the write root")
+		}
+		if err := s.PendingSubtree(r.Scope, p); err != nil {
+			return nil, err
+		}
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	r.ID, r.WriteRoot = hex.EncodeToString(id[:]), s.WriteRoot
+	r.State, r.SpoolReleased = "RemoteSent", true
+	if err := s.Save(r); err != nil {
+		return nil, err
+	}
+	return r, nil
+}

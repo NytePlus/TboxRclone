@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/rclone/rclone/lib/pacer"
 	"github.com/rclone/rclone/lib/rest"
@@ -97,9 +97,14 @@ type Item struct {
 	ContentType MediaType `json:"contentType,omitempty"`
 	Size        Int64     `json:"size"`
 	ETag        string    `json:"eTag"`
+	CRC64       Checksum  `json:"crc64,omitempty"`
 	CAS         string    `json:"contentCas"`
 	Inode       string    `json:"inode"`
 	Modified    time.Time `json:"modificationTime"`
+}
+
+func (i Item) IsFile() bool {
+	return i.Type == "file" || i.Type == "image" || i.Type == "video"
 }
 
 // Upload contains short-lived data-plane credentials; never persist or log it.
@@ -180,30 +185,11 @@ func New(endpoint, library, space, tokenFile string) (*Client, error) {
 }
 
 // ValidatePath refuses traversal and ambiguous separators, preserving Unicode exactly.
-func ValidatePath(p string) error {
-	if p == "" {
-		return nil
-	}
-	if !utf8.ValidString(p) || strings.ContainsAny(p, "\x00\\") {
-		return errors.New("invalid path")
-	}
-	for _, s := range strings.Split(p, "/") {
-		if s == "" || s == "." || s == ".." {
-			return errors.New("invalid path segment")
-		}
-	}
-	return nil
-}
+func ValidatePath(p string) error { return cloudpath.ValidatePath(p) }
 
-// PathWithinRoot reports whether a validated cloud path is the configured
-// remote root or one of its descendants. An empty root never authorizes a
-// write: callers must select an explicit remote directory.
-func PathWithinRoot(root, p string) bool {
-	if root == "" || ValidatePath(root) != nil || ValidatePath(p) != nil {
-		return false
-	}
-	return p == root || strings.HasPrefix(p, root+"/")
-}
+// PathWithinRoot checks the exact write boundary, retaining the original case.
+func PathWithinRoot(root, p string) bool { return cloudpath.PathWithinRoot(root, p) }
+
 func escape(p string) string {
 	a := strings.Split(p, "/")
 	for i := range a {

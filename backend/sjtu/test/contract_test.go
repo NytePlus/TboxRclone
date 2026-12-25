@@ -347,10 +347,15 @@ func (s *contractSMH) getFile(w http.ResponseWriter, r *http.Request, p string) 
 
 func (s *contractSMH) move(w http.ResponseWriter, r *http.Request, target string, directory bool) {
 	var body struct {
-		From string `json:"from"`
+		From     string `json:"from"`
+		CopyFrom string `json:"copyFrom"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || body.From == "" {
+	if json.NewDecoder(r.Body).Decode(&body) != nil || (body.From == "") == (body.CopyFrom == "") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "Invalid"})
+		return
+	}
+	if body.CopyFrom != "" {
+		s.copyFile(w, body.CopyFrom, target, r.URL.Query().Get("conflict_resolution_strategy"))
 		return
 	}
 	s.moveDecoded(w, body.From, target, directory, r.URL.Query().Get("conflict_resolution_strategy"))

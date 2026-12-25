@@ -105,6 +105,8 @@ func run() error {
 			}
 			if r.Kind == "dirmove" {
 				fmt.Printf("%s %s; complete directory content tar backup retained\n", r.ID, r.State)
+			} else if r.Kind == "copy" {
+				fmt.Printf("%s %s, server-side copy receipt retained without local file data\n", r.ID, r.State)
 			} else if r.Kind == "delete" || r.Kind == "rmdir" {
 				fmt.Printf("%s %s; deletion intent retained (not a content backup); recycle receipt present: %t\n", r.ID, r.State, r.RecycledID != "")
 			} else {

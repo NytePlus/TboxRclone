@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -56,6 +58,24 @@ func (s *contractSMH) seedFile(name, data, contentType string) {
 }
 
 type intercept func(*http.Request) (*http.Response, error)
+
+func (s *contractSMH) copyFile(w http.ResponseWriter, source, target, strategy string) {
+	from, to := s.nodes[key(source)], s.nodes[key(target)]
+	parent := s.nodes[key(path.Dir(target))]
+	if from == nil || from.dir || from.path != source || parent == nil || !parent.dir {
+		writeJSON(w, http.StatusNotFound, map[string]string{"code": "NotFound"})
+		return
+	}
+	if strategy != "ask" && strategy != "overwrite" || to != nil && (to.dir || strategy != "overwrite") {
+		writeJSON(w, http.StatusConflict, map[string]string{"code": "AlreadyExists"})
+		return
+	}
+	dst := *from
+	dst.path = target
+	dst.data = append([]byte(nil), from.data...)
+	s.nodes[key(target)] = &dst
+	writeJSON(w, http.StatusOK, map[string]any{"path": strings.Split(target, "/")})
+}
 
 func (fn intercept) RoundTrip(req *http.Request) (*http.Response, error) { return fn(req) }
 

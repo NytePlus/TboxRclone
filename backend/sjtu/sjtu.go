@@ -176,6 +176,9 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	if !opt.LabMove {
 		f.FeatureSet.Move = nil
 	}
+	if !opt.LabWrites {
+		f.FeatureSet.Copy = nil
+	}
 	if root != "" {
 		i, e := c.Info(ctx, opt.Enc.FromStandardPath(root))
 		if e != nil && !smh.IsStatus(e, 404) {
@@ -258,7 +261,7 @@ func (f *Fs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
 		remote := path.Join(dir, f.Opt.Enc.ToStandardName(i.Name))
 		if i.Type == "dir" {
 			out = append(out, fs.NewDir(remote, i.Modified).SetID(i.Inode))
-		} else if i.Type == "file" || i.Type == "image" || i.Type == "video" {
+		} else if i.IsFile() {
 			out = append(out, &Object{f, remote, i})
 		} else {
 			return nil, fmt.Errorf("unsupported entry type %q", i.Type)
@@ -280,7 +283,7 @@ func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
 	if i.Type == "dir" {
 		return nil, fs.ErrorIsDir
 	}
-	if i.Type != "file" && i.Type != "image" && i.Type != "video" {
+	if !i.IsFile() {
 		return nil, fs.ErrorNotAFile
 	}
 	return &Object{f, remote, i}, nil
