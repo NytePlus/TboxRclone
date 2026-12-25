@@ -139,7 +139,7 @@ func TestPrepareDirectorySyncFailurePreservesSpool(t *testing.T) {
 		if calls == 2 {
 			return failure
 		}
-		return syncDir(dir)
+		return nil // The real platform flush already ran before this hook.
 	}
 	_, err := s.Prepare(context.Background(), "scope", "file", strings.NewReader("durable bytes"), 13, 100)
 	if !errors.Is(err, failure) {
