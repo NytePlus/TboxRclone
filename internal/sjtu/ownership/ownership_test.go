@@ -11,7 +11,11 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/testkit/leasefixture"
 )
+
+func TestMain(m *testing.M) { os.Exit(leasefixture.Run(m)) }
 
 func TestOwnerSubprocess(t *testing.T) {
 	dir := os.Getenv("TBOX_INSTANCE_TEST_DIR")
@@ -36,7 +40,7 @@ func TestOwnerSubprocess(t *testing.T) {
 func TestProcessExclusionAndExitRelease(t *testing.T) {
 	for _, kill := range []bool{false, true} {
 		t.Run(fmt.Sprintf("kill=%t", kill), func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "state")
+			dir := filepath.Join(leasefixture.TempDir(t), "state")
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestOwnerSubprocess$")
@@ -110,7 +114,7 @@ func TestProcessExclusionAndExitRelease(t *testing.T) {
 }
 
 func TestUnsafeLockRejected(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state")
+	dir := filepath.Join(leasefixture.TempDir(t), "state")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +135,8 @@ func TestUnsafeLockRejected(t *testing.T) {
 }
 
 func TestScopeExcludesDifferentStateAndPersistsAfterExit(t *testing.T) {
-	registry := filepath.Join(t.TempDir(), "owners")
-	state := filepath.Join(t.TempDir(), "state")
+	registry := filepath.Join(leasefixture.TempDir(t), "owners")
+	state := filepath.Join(leasefixture.TempDir(t), "state")
 	scope := "https://fixture.invalid/library/space"
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -154,7 +158,7 @@ func TestScopeExcludesDifferentStateAndPersistsAfterExit(t *testing.T) {
 	if err != nil || line != "owned\n" {
 		t.Fatalf("owner %q: %v", line, err)
 	}
-	other := filepath.Join(t.TempDir(), "other-state")
+	other := filepath.Join(leasefixture.TempDir(t), "other-state")
 	if err = ClaimScope(registry, other, scope); !errors.Is(err, ErrInUse) {
 		t.Fatalf("different state bypassed live owner: %v", err)
 	}

@@ -10,9 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/localfile"
 )
 
 func TestQuotaRetainsCompletedAndOrphanData(t *testing.T) {
@@ -166,8 +167,8 @@ func TestQuotaProcessDeath(t *testing.T) {
 	if !errors.As(err, &exited) {
 		t.Fatalf("child was not killed: %v", err)
 	}
-	if status, ok := exited.Sys().(syscall.WaitStatus); !ok || status.Signal() != syscall.SIGKILL {
-		t.Fatal("expected SIGKILL", exited)
+	if !killed(exited) {
+		t.Fatal("expected forced process termination", exited)
 	}
 	s, err = Open(dir)
 	if err != nil {
@@ -219,12 +220,12 @@ func (r *quotaCrashReader) Read(p []byte) (int, error) {
 func TestQuotaLockWaitHonorsCancellation(t *testing.T) {
 	s := store(t)
 	s.MaxSpoolBytes = 8
-	lock, err := os.OpenFile(filepath.Join(s.Dir, "quota.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := localfile.OpenLock(filepath.Join(s.Dir, "quota.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+	if err = localfile.TryLock(lock, localfile.Exclusive); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)

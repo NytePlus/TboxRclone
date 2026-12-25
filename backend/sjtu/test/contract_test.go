@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nyte/TboxRclone/backend/sjtu"
+	"github.com/nyte/TboxRclone/internal/testkit/leasefixture"
 	"github.com/rclone/rclone/fstest/fstests"
 )
 
@@ -466,7 +467,7 @@ func TestBackendContract(t *testing.T) {
 	http.DefaultTransport = loopbackOnlyTransport{host: strings.TrimPrefix(sim.server.URL, "https://"), next: sim.server.Client().Transport}
 	t.Cleanup(func() { http.DefaultTransport = oldTransport })
 
-	root := t.TempDir()
+	root := leasefixture.TempDir(t)
 	token := root + "/token"
 	if err := os.WriteFile(token, []byte("local-test-token\n"), 0o600); err != nil {
 		t.Fatal(err)

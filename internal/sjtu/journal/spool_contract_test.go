@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -142,7 +141,7 @@ func TestSourceChangesFailClosed(t *testing.T) {
 					t.Fatal(err)
 				}
 				if change == "fifo" {
-					err = syscall.Mkfifo(source, 0600)
+					r.Source.Path = pipeSource(t, source)
 				} else if change == "directory" {
 					err = os.Mkdir(source, 0700)
 				} else if change == "symlink" {
@@ -163,6 +162,11 @@ func TestSourceChangesFailClosed(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if change == "replacement" {
+				if err = os.Chtimes(source, r.Source.Mtime, r.Source.Mtime); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if f, err := s.Data(r); err == nil {
 				f.Close()

@@ -2,15 +2,19 @@ package sjtu
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/nyte/TboxRclone/internal/testkit/leasefixture"
 	"github.com/rclone/rclone/fs/config/configmap"
 )
 
+func TestMain(m *testing.M) { os.Exit(leasefixture.Run(m)) }
+
 func TestRuntimePolicyComesFromBackendConfig(t *testing.T) {
-	dir := t.TempDir()
+	dir := leasefixture.TempDir(t)
 	fsys, err := NewFs(context.Background(), "configured", "", configmap.Simple{
 		"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"),
 		"state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"),
@@ -47,7 +51,7 @@ func TestRuntimePolicyRejectsUnsafeRanges(t *testing.T) {
 		"multipart_concurrency": "33", "multipart_batch_size": "51", "max_active_mutations": "65",
 	} {
 		t.Run(key, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := leasefixture.TempDir(t)
 			values := configmap.Simple{
 				"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"),
 				"state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"), key: value,
@@ -60,7 +64,7 @@ func TestRuntimePolicyRejectsUnsafeRanges(t *testing.T) {
 }
 
 func TestExplicitStrictMode(t *testing.T) {
-	dir := t.TempDir()
+	dir := leasefixture.TempDir(t)
 	f, err := NewFs(t.Context(), "strict", "", configmap.Simple{"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"), "state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"), "verify_mode": "strict"})
 	if err != nil || f.(*Fs).Opt.VerifyMode != "strict" {
 		t.Fatal(err)
