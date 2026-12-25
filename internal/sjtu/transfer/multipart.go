@@ -90,15 +90,26 @@ func Start(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	if count > defaults.MaxMultipartParts {
 		return errors.New("multipart part count exceeds supported limit")
 	}
-	r.PartSize = partSize
-	r.Parts = nil
-	for n := 1; n <= int(count); n++ {
-		size := min(partSize, r.Size-int64(n-1)*partSize)
-		h := journal.NewDigest(r.VerifyMode)
-		if _, err = io.Copy(h, io.NewSectionReader(data, int64(n-1)*partSize, size)); err != nil {
-			return err
+	if r.VerifyMode == journal.VerifyFast && r.SHA256 == "" && r.PartSize == partSize {
+		// Data already verified these staged CRCs. A new session has no receipts.
+		for i := range r.Parts {
+			r.Parts[i].ETag = ""
+			r.Parts[i].RemoteCRC64 = ""
 		}
-		r.Parts = append(r.Parts, journal.Part{Number: n, Size: size, SHA256: h.SHA256(), CRC64: h.CRC64()})
+	} else {
+		r.PartSize = partSize
+		r.Parts = nil
+		for n := 1; n <= int(count); n++ {
+			size := min(partSize, r.Size-int64(n-1)*partSize)
+			h := r.ExistingDigest()
+			if _, err = io.Copy(h, io.NewSectionReader(data, int64(n-1)*partSize, size)); err != nil {
+				return err
+			}
+			r.Parts = append(r.Parts, journal.Part{Number: n, Size: size, SHA256: h.SHA256(), CRC64: h.CRC64()})
+		}
+	}
+	if !r.ValidVerification() {
+		return errors.New("part checksums do not match prepared spool")
 	}
 	if err = ctx.Err(); err != nil {
 		return err
@@ -157,12 +168,19 @@ func Resume(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 		return smh.ErrProtocol
 	}
 	for i, p := range r.Parts {
+		if p.RemoteCRC64 != "" && p.RemoteCRC64 != p.CRC64 {
+			return errors.New("invalid part CRC64 receipt")
+		}
+		// CRC-only Data already verified each numbered range and its length.
+		if r.VerifyMode == journal.VerifyFast && r.SHA256 == "" {
+			continue
+		}
 		size := min(partSize, r.Size-int64(i)*partSize)
-		h := journal.NewDigest(r.VerifyMode)
+		h := r.ExistingDigest()
 		if _, err = io.Copy(h, io.NewSectionReader(data, int64(i)*partSize, size)); err != nil {
 			return err
 		}
-		if p.Number != i+1 || p.Size != size || p.SHA256 != h.SHA256() || p.CRC64 != h.CRC64() || (p.RemoteCRC64 != "" && p.RemoteCRC64 != p.CRC64) {
+		if p.Number != i+1 || p.Size != size || p.SHA256 != h.SHA256() || p.CRC64 != h.CRC64() {
 			return errors.New("part journal does not match immutable spool")
 		}
 	}

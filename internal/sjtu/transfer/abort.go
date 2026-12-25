@@ -43,7 +43,7 @@ func Abort(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 	if r.State == "Staging" && r.UploadID == "" && r.ConfirmKey == "" {
 		return setState(s, r, "Aborted")
 	}
-	if r.SHA256 != "" || (r.State != "Staging" && r.State != "AbortSent" && r.State != "AbortUnknown") {
+	if r.SHA256 != "" || r.CRC64 != "" || (r.State != "Staging" && r.State != "AbortSent" && r.State != "AbortUnknown") {
 		data, err := s.Data(r)
 		if err != nil {
 			return err

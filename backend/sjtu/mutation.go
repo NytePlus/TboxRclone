@@ -30,6 +30,7 @@ func (f *Fs) BeginMutation(ctx context.Context) (*MutationSession, error) {
 	if f.Opt.VerifyMode != "" {
 		store.VerifyMode = f.Opt.VerifyMode
 	}
+	store.UploadPartSize = f.Client.MultipartPartSize
 	store.MaxSpoolBytes = int64(f.Opt.MaxSpool)
 	writeRoot, err := f.writeRoot()
 	if err != nil {

@@ -24,7 +24,7 @@ python3 scripts/performance/benchmark-webdav.py /absolute/path/payload.bin \
 
 每次记录客户端输入发送时长、HTTP 完整返回时长、吞吐、输入模式、内容核验和后端阶段耗时。独立云端复核在计时结束后进行；后端自己的 confirm 与完整读回仍包含在 HTTP 返回计时中。比较必须报告相同源文件及代码版本，并保留请求差异；少量重复只能作诊断，不宣称统计显著。
 
-直接 API 对照继续使用 `cmd/upload-benchmark`；其请求计时不会记录签名 URL 或凭据。对照与 WebDAV 都包含持久 staging、confirm、后端独立读回，独立内容检查不得被省略来改善数字。
+直接 API 对照继续使用 `cmd/upload-benchmark`；其请求计时不会记录签名 URL 或凭据。对照与 WebDAV 都包含持久 staging、confirm 和所选模式的校验。fast 通过大小及每次上传的本地和云端 CRC64 关联样本，strict 通过大小及 SHA-256 关联样本。WebDAV 工具在计时外独立核对源文件和完整云端回读的 SHA-256。
 
 ## Spool 读取块实验
 

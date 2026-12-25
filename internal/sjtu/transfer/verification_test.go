@@ -2,7 +2,7 @@ package transfer
 
 import (
 	"bytes"
-
+	"context"
 	"hash/crc64"
 	"strconv"
 	"testing"
@@ -39,7 +39,7 @@ func TestNativeVerification(t *testing.T) {
 			if mode == "empty" {
 				want = "0"
 			}
-			if r.CRC64 != want || r.VerifyMode != "fast" {
+			if r.SHA256 != "" || r.Parts[0].SHA256 != "" || r.CRC64 != want || r.VerifyMode != "fast" {
 				t.Fatal(r)
 			}
 			err = Start(t.Context(), s, c, r)
@@ -127,11 +127,11 @@ func TestNativePipelineResume(t *testing.T) {
 			r = &records[i]
 		}
 	}
-	if r.VerifyMode != "fast" || r.CRC64 != testCRC(b) || len(r.Parts) != 3 {
+	if r.VerifyMode != "fast" || r.SHA256 != "" || r.CRC64 != testCRC(b) || len(r.Parts) != 3 {
 		t.Fatal(r)
 	}
 	for i, p := range r.Parts {
-		if p.CRC64 != testCRC(b[int64(i)*PartSize:int64(i)*PartSize+p.Size]) || (p.ETag != "" && p.RemoteCRC64 != p.CRC64) {
+		if p.SHA256 != "" || p.CRC64 != testCRC(b[int64(i)*PartSize:int64(i)*PartSize+p.Size]) || (p.ETag != "" && p.RemoteCRC64 != p.CRC64) {
 			t.Fatal(p)
 		}
 	}
@@ -178,9 +178,48 @@ func TestNativePipeline(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || r.SHA256 != old.SHA256 || r.CRC64 != testCRC(b) || r.RemoteCRC64 != r.CRC64 || m.reads != 0 || m.confirm != 1 || r.State != "Committed" {
+			if err != nil || r.SHA256 != "" || r.CRC64 != testCRC(b) || r.RemoteCRC64 != r.CRC64 || m.reads != 0 || m.confirm != 1 || r.State != "Committed" {
 				t.Fatal(err, r)
 			}
 		})
+	}
+}
+
+func TestNativeExpiredSession(t *testing.T) {
+	m, c, s, old, b := fixture(t)
+	defer s.Close()
+	old.State = "Aborted"
+	if err := s.Save(old); err != nil {
+		t.Fatal(err)
+	}
+	s.VerifyMode = journal.VerifyFast
+	s.UploadPartSize = PartSize
+	m.native = "ok"
+	m.dropPart, m.expireSession = true, true
+	r, err := s.Prepare(t.Context(), old.Scope, old.Path, bytes.NewReader(b), -1, old.Size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = startWithRecovery(t.Context(), s, c, r, func(context.Context, time.Duration) error { return nil })
+	if err != nil || r.State != "Committed" || r.SHA256 != "" || r.RemoteCRC64 != testCRC(b) || m.init != 2 || m.confirm != 1 || m.reads != 0 {
+		t.Fatal(err, r)
+	}
+}
+
+func TestNativeAbortUnknownChecksSpool(t *testing.T) {
+	f, c, s, r := setupAbort(t)
+	r.State = "AbortUnknown"
+	r.VerifyMode = journal.VerifyFast
+	r.PartSize = PartSize
+	r.SHA256 = ""
+	r.CRC64 = testCRC([]byte("evil"))
+	r.Parts = []journal.Part{{Number: 1, Size: 4, CRC64: r.CRC64}}
+	if err := Abort(t.Context(), s, c, r); err == nil || f.calls != 0 {
+		t.Fatal("accepted corrupt spool", err)
+	}
+	r.CRC64 = testCRC([]byte("safe"))
+	r.Parts[0].CRC64 = r.CRC64
+	if err := Abort(t.Context(), s, c, r); err != nil || f.calls != 1 || r.State != "Aborted" {
+		t.Fatal(err, r)
 	}
 }

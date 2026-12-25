@@ -177,7 +177,13 @@ func run() error {
 	meter.mu.Unlock()
 	err = transfer.StartWithRecovery(ctx, store, c, record)
 	finished := time.Now()
-	report := map[string]any{"scope": "direct SMH transfer engine, no rclone/WebDAV; includes confirm and verification", "verify_mode": record.VerifyMode, "source": *source, "remote_path": record.Path, "bytes": record.Size, "sha256": record.SHA256, "operation_id": record.ID, "state": record.State, "started_at": started.UTC().Format(time.RFC3339Nano), "staging_seconds": staged.Sub(started).Seconds(), "transfer_and_verification_seconds": finished.Sub(staged).Seconds(), "total_seconds": finished.Sub(started).Seconds(), "bytes_per_second": float64(record.Size) / finished.Sub(started).Seconds(), "request_counts": meter.counts, "pass": err == nil && record.State == "Committed", "source_retained": true}
+	report := map[string]any{"scope": "direct SMH transfer engine, no rclone/WebDAV; includes confirm and verification", "verify_mode": record.VerifyMode, "source": *source, "remote_path": record.Path, "bytes": record.Size, "operation_id": record.ID, "state": record.State, "started_at": started.UTC().Format(time.RFC3339Nano), "staging_seconds": staged.Sub(started).Seconds(), "transfer_and_verification_seconds": finished.Sub(staged).Seconds(), "total_seconds": finished.Sub(started).Seconds(), "bytes_per_second": float64(record.Size) / finished.Sub(started).Seconds(), "request_counts": meter.counts, "pass": err == nil && record.State == "Committed", "source_retained": true}
+	if record.VerifyMode == journal.VerifyFast {
+		report["crc64"] = record.CRC64
+		report["remote_crc64"] = record.RemoteCRC64
+	} else {
+		report["sha256"] = record.SHA256
+	}
 	report["request_timings"] = meter.timings
 	if err != nil {
 		report["error"] = err.Error()

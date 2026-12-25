@@ -69,35 +69,21 @@ func (m measuredHash) Write(b []byte) (int, error) {
 	return n, err
 }
 
-func (p *PartPipeline) stage(ctx context.Context, s *Store, r *Record, f *os.File, out, whole io.Writer, in io.Reader, size int64) (int64, error) {
+func (p *PartPipeline) stage(ctx context.Context, s *Store, r *Record, f *os.File, out io.Writer, whole *Digest, in io.Reader, size int64) (int64, error) {
 	r.State, r.Size, r.PartSize = "Staging", size, p.PartSize
 	if err := s.syncDirectory(s.Dir); err != nil {
 		return 0, err
-	}
-	// Hash the file in order on a separate worker while the producer
-	// writes and hashes parts. Pipe.Write releases its input after the copy.
-	// Always join before publishing the digest, including on short input.
-	var wholeWriter io.Writer = measuredHash{whole, &p.WholeTime}
-	if r.VerifyMode == VerifyFast {
-		reader, writer := io.Pipe()
-		done := make(chan struct{})
-		go func(dst io.Writer) {
-			defer close(done)
-			_, err := io.CopyBuffer(dst, reader, make([]byte, 256<<10))
-			reader.CloseWithError(err)
-		}(wholeWriter)
-		defer func() {
-			writer.Close()
-			<-done
-		}()
-		wholeWriter = writer
 	}
 	var total int64
 	buf := make([]byte, 256<<10)
 	for total < size {
 		length := min(size-total, p.PartSize)
 		part := NewDigest(r.VerifyMode)
-		n, err := io.CopyBuffer(io.MultiWriter(wholeWriter, out, measuredHash{part, &p.PartTime}), io.LimitReader(in, length), buf)
+		dst := io.MultiWriter(out, measuredHash{part, &p.PartTime})
+		if whole != nil {
+			dst = io.MultiWriter(dst, measuredHash{whole, &p.WholeTime})
+		}
+		n, err := io.CopyBuffer(dst, io.LimitReader(in, length), buf)
 		total += n
 		if err != nil {
 			return total, err
@@ -144,11 +130,16 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 	if s.MaxSpoolBytes != 0 {
 		output = &boundedSpool{f: f, remaining: reserved, atLimit: reserved == max}
 	}
-	h := NewDigest(r.VerifyMode)
+	var h *Digest
+	if r.VerifyMode != VerifyFast {
+		h = NewDigest(r.VerifyMode)
+	}
 	var n int64
 	input := &contextReader{ctx, in}
 	if d.pipeline != nil {
 		n, e = d.pipeline.stage(ctx, s, r, f, output, h, input, size)
+	} else if r.VerifyMode == VerifyFast {
+		n, e = s.prepareCRC(r, io.LimitReader(input, max+1), output)
 	} else {
 		n, e = io.Copy(io.MultiWriter(output, h), io.LimitReader(input, max+1))
 	}
@@ -175,7 +166,18 @@ func (d DurableFileSpool) Prepare(ctx context.Context, s *Store, r *Record, in i
 		return e
 	}
 	r.Size = n
-	r.SHA256, r.CRC64 = h.SHA256(), h.CRC64()
+	if r.VerifyMode == VerifyFast {
+		start := time.Now()
+		r.CRC64, e = r.mergedCRC()
+		if e != nil {
+			return e
+		}
+		if d.pipeline != nil {
+			d.pipeline.WholeTime = time.Since(start)
+		}
+	} else {
+		r.SHA256 = h.SHA256()
+	}
 	if e = s.syncDirectory(s.Dir); e != nil {
 		return e
 	}
@@ -233,12 +235,10 @@ func (DurableFileSpool) Open(s *Store, r *Record) (SpoolReader, error) {
 }
 
 func verifyFile(f *os.File, r *Record) error {
-	h := NewDigest(r.VerifyMode)
-	n, e := io.Copy(h, f)
-	if e != nil || n != r.Size || h.SHA256() != r.SHA256 || h.CRC64() != r.CRC64 {
-		return errors.New("spool checksum mismatch")
+	if err := r.verifyPayload(f); err != nil {
+		return err
 	}
-	_, e = f.Seek(0, io.SeekStart)
+	_, e := f.Seek(0, io.SeekStart)
 	return e
 }
 

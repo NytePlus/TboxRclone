@@ -2,10 +2,7 @@ package transfer
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"hash"
 	"io"
 	"os"
 	"strconv"
@@ -28,9 +25,9 @@ type Timing struct {
 // never leave a complete corrupt part that Resume could adopt by size.
 type checkedPart struct {
 	src   io.Reader
-	h     hash.Hash
+	h     *journal.Digest
 	left  int64
-	want  string
+	want  journal.Part
 	valid atomic.Bool
 }
 
@@ -42,7 +39,7 @@ func (p *checkedPart) Read(b []byte) (int, error) {
 	p.h.Write(b[:n])
 	p.left -= int64(n)
 	if p.left == 0 {
-		if hex.EncodeToString(p.h.Sum(nil)) != p.want {
+		if p.h.SHA256() != p.want.SHA256 || p.h.CRC64() != p.want.CRC64 {
 			return 0, errors.New("multipart spool checksum mismatch")
 		}
 		p.valid.Store(true)
@@ -50,7 +47,7 @@ func (p *checkedPart) Read(b []byte) (int, error) {
 	return n, err
 }
 func putChecked(ctx context.Context, c *smh.Client, u smh.Upload, data io.ReaderAt, step int64, part journal.Part) (smh.PartReceipt, error) {
-	reader := &checkedPart{src: io.NewSectionReader(data, int64(part.Number-1)*step, part.Size), h: sha256.New(), left: part.Size, want: part.SHA256}
+	reader := &checkedPart{src: io.NewSectionReader(data, int64(part.Number-1)*step, part.Size), h: part.ExistingDigest(), left: part.Size, want: part}
 	tag, err := c.PutPartReceipt(ctx, u, part.Number, reader, part.Size)
 	if err == nil && part.Size > 0 && !reader.valid.Load() {
 		return smh.PartReceipt{}, errors.New("part was not completely read")

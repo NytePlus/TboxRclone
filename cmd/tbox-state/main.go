@@ -72,13 +72,13 @@ func run() error {
 	}
 	if actions == 0 {
 		type summary struct {
-			ID, State, Path, SHA256, Kind, SourcePath string
-			Size                                      int64
-			SpoolReleased                             bool
+			ID, State, Path, SHA256, CRC64, VerifyMode, Kind, SourcePath string
+			Size                                                         int64
+			SpoolReleased                                                bool
 		}
 		out := []summary{}
 		for _, r := range records {
-			out = append(out, summary{ID: r.ID, State: r.State, Path: r.Path, SHA256: r.SHA256, Kind: r.Kind, SourcePath: r.SourcePath, Size: r.Size, SpoolReleased: r.SpoolReleased})
+			out = append(out, summary{ID: r.ID, State: r.State, Path: r.Path, SHA256: r.SHA256, CRC64: r.CRC64, VerifyMode: r.VerifyMode, Kind: r.Kind, SourcePath: r.SourcePath, Size: r.Size, SpoolReleased: r.SpoolReleased})
 		}
 		return json.NewEncoder(os.Stdout).Encode(out)
 	}

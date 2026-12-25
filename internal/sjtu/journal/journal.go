@@ -38,7 +38,7 @@ type Record struct {
 	WriteRoot     string          `json:"write_root,omitempty"`
 	Path          string          `json:"path"`
 	Size          int64           `json:"size"`
-	SHA256        string          `json:"sha256"`
+	SHA256        string          `json:"sha256,omitempty"`
 	State         string          `json:"state"`
 	ConfirmKey    string          `json:"confirm_key,omitempty"`
 	OldCAS        string          `json:"old_cas,omitempty"`
@@ -57,14 +57,15 @@ type Part struct {
 	RemoteCRC64 string `json:"remote_crc64,omitempty"`
 	Number      int    `json:"number"`
 	Size        int64  `json:"size"`
-	SHA256      string `json:"sha256"`
+	SHA256      string `json:"sha256,omitempty"`
 	ETag        string `json:"etag,omitempty"`
 }
 
 // Store holds a journal lock. Recovery uses an exclusive lock; backend operations
 // may use shared locks while the service owns all relevant paths exclusively.
 type Store struct {
-	VerifyMode string
+	UploadPartSize int64
+	VerifyMode     string
 	// MaxSpoolBytes limits all .data files including completed and orphan data.
 	// Zero is unlimited for standalone callers. Set before preparing operations.
 	MaxSpoolBytes int64

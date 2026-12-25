@@ -33,7 +33,7 @@ func (f *Fresh) VerifyLocal(s *journal.Store, r *journal.Record) error {
 
 // CheckFresh is only for a live pipeline with checked part receipts.
 func CheckFresh(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, fresh *Fresh) error {
-	if fresh == nil || fresh.Stage == nil || r.SpoolKind != "" || r.State != "CommitSent" || r.SHA256 == "" {
+	if fresh == nil || fresh.Stage == nil || r.SpoolKind != "" || r.State != "CommitSent" || !r.ValidVerification() {
 		return errors.New("expected fresh durable upload")
 	}
 	return check(ctx, s, c, r, fresh)

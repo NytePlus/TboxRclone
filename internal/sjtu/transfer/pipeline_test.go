@@ -3,7 +3,6 @@ package transfer
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"io"
 	"os"
@@ -107,9 +106,11 @@ func TestIncompleteStageAbort(t *testing.T) {
 }
 
 func TestCheckedPartWithholdsCorruptTail(t *testing.T) {
-	p := &checkedPart{src: bytes.NewReader([]byte("bad")), left: 3, h: sha256.New(), want: "different"}
-	if b, err := io.ReadAll(p); err == nil || len(b) == 3 || p.valid.Load() {
-		t.Fatal(b, err)
+	for _, want := range []journal.Part{{SHA256: "different"}, {CRC64: testCRC([]byte("abc"))}} {
+		p := &checkedPart{src: bytes.NewReader([]byte("bad")), left: 3, h: want.ExistingDigest(), want: want}
+		if b, err := io.ReadAll(p); err == nil || len(b) == 3 || p.valid.Load() {
+			t.Fatal(b, err)
+		}
 	}
 }
 

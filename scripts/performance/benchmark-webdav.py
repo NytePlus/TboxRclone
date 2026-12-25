@@ -96,7 +96,13 @@ try:
             records = [json.loads(path.read_text()) for path in (ROOT/'.state'/a.run_id).glob('*.json')]
             matches = [r for r in records if r.get('path') == remote+'/'+name]
             row['cloud_matches'] = cloud['files'].get(name) == {'size':size,'sha256':sha}
-            row['committed'] = len(matches)==1 and matches[0]['state']=='Committed' and matches[0]['sha256']==sha
+            record = matches[0] if len(matches)==1 else {}
+            row['committed'] = record.get('state')=='Committed' and record.get('size')==size
+            if record.get('verify_mode')=='fast':
+                row['crc64'] = record.get('crc64')
+                row['committed'] &= bool(row['crc64']) and row['crc64']==record.get('remote_crc64')
+            if record.get('verify_mode')!='fast' or 'sha256' in record:
+                row['committed'] &= record.get('sha256')==sha
             row['passed'] = row['cloud_matches'] and row['committed']
             save()
             if not row['passed']:

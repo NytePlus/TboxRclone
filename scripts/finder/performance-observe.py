@@ -100,7 +100,7 @@ with (out / 'timeline.jsonl').open('x') as log:
         for f in state.glob('*.json'):
             r = json.loads(f.read_text())
             if r.get('path') in expected and r.get('size') == expected[r['path']]:
-                records.append({k: r.get(k) for k in ['id', 'path', 'state', 'size', 'sha256']})
+                records.append({k: r.get(k) for k in ['id', 'path', 'state', 'size', 'verify_mode', 'crc64', 'remote_crc64', 'sha256']})
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         if records != last:
             log.write(json.dumps({'at': now, 'records': records})+'\n'); log.flush(); last = records

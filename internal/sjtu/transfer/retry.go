@@ -88,7 +88,14 @@ func resetExpiredSession(c *smh.Client, r *journal.Record) error {
 	r.ConfirmKey = ""
 	r.UploadID = ""
 	r.UploadPath = ""
-	r.PartSize = 0
-	r.Parts = nil
+	if r.VerifyMode != journal.VerifyFast || r.SHA256 != "" {
+		r.PartSize = 0
+		r.Parts = nil
+	} else {
+		for i := range r.Parts {
+			r.Parts[i].ETag = ""
+			r.Parts[i].RemoteCRC64 = ""
+		}
+	}
 	return nil
 }
