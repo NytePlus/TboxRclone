@@ -4,6 +4,8 @@ TboxRclone 是交大云盘的实验性 rclone backend。macOS 用户可以直接
 
 想在 Linux 或 macOS 上直接拉取数据、上传新版本，可参考[不挂载，直接复制并核对文件](docs/verified-copies.md)。**同名等长的修改可能被默认复制跳过**，重要数据请按内容核对。
 
+用 `tboxrclone about sjtu:` 查看当前空间容量，添加 `--json` 可取得字节数。后端还支持读取 MIME 元数据和同空间服务端复制。上传默认保留可恢复的本地副本。轻量上传和整目录回收的条件见[后端能力与配置边界](docs/rclone-reuse.md)。
+
 ## 构建 macOS 版本
 
 取得固定版本的 rclone 子模块并应用仓库补丁：

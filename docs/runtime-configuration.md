@@ -10,21 +10,23 @@
 |---|---:|---|
 | `endpoint` | `https://pan.sjtu.edu.cn` | 必须是无用户信息、查询和片段的 HTTPS origin |
 | `organization_id` | `1` | UserToken 换取 AccessToken 时使用 |
-| `max_upload` | `8G` | 单次 spool 上限，最大 1 TiB |
+| `max_upload` | `8G` | 所有上传模式的单文件上限，也限制目录移动备份。配置最大 1 TiB |
+| `upload_mode` | `durable` | `durable` 保留完整本地内容。`simple` 直传 1 字节至 1 MiB 的新文件。`multipart` 对已知正长度的新文件使用有界分片。其他输入保留持久化路径 |
+| `lab_purge` | `false` | 实验性整目录回收。需先确认服务端保留策略并启用 `lab_writes`、`lab_delete`。不改变普通 Rmdir 与 WebDAV 判空语义 |
 | `max_spool` | `16G` | journal 管理的总逻辑 spool 预算，最大 1 PiB |
 | `request_timeout` | `2m` | 每个云端 HTTP 请求独立计时，含读取响应体 |
 | `read_chunk_size` | `16M` | 单次内容读取的最大范围，1–64 MiB。带宽较低时可以调小 |
 | `verify_concurrency` | `4` | 完整回读的并发范围数，1–8。每个文件同时缓冲的有效载荷最多 64 MiB，超出时自动降低并发 |
 | `read_retries` | `2` | GET/HEAD 传输错误的重试次数，范围 0–10 |
 | `read_retry_delay` | `200ms` | 只读重试的线性基础延迟 |
-| `transfer_retries` | `3` | multipart 瞬态失败后的恢复次数，范围 0–10；不会重放 confirm |
+| `transfer_retries` | `3` | 持久化 multipart 瞬态失败后的恢复次数，范围 0–10。不会重放 confirm |
 | `transfer_retry_delay` | `1s` | multipart 恢复的指数退避基础延迟 |
 | `multipart_part_size` | `4M` | 仅用于新任务；journal 持久化任务实际值，范围 1–64 MiB |
 | `multipart_concurrency` | `4` | 单文件并发分片数，范围 1–32 |
 | `multipart_batch_size` | `50` | 每次申请的签名分片数，范围 1–50 |
 | `max_active_mutations` | `4` | 同一进程、同一空间的并发写操作数，范围 1–64 |
 
-认证路径、状态目录、所有权目录、文件名编码和四个实验写入开关也属于 `[sjtu]` 配置。启动命令中的 `sjtu:<remote-path>` 是写权限边界，不另设重复的目录变量。
+认证路径、状态目录、所有权目录、文件名编码和实验开关也属于 `[sjtu]` 配置。首次开启写入时以显式非空的 `sjtu:<remote-path>` 确立持久化边界。容量配置按 rclone 规则解析，无单位数字表示 KiB，精确到字节时请写 `1B`、`2B` 等。详见[后端功能与限制](rclone-reuse.md)。
 
 ## 原生启动环境
 

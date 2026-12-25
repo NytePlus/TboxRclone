@@ -29,7 +29,7 @@ Compose 默认使用 5 秒目录元数据缓存（`TBOX_DIR_CACHE_TIME` 可覆�
 | Size/ModTime/Hash/Storable/Remote/Fs/String | 元数据 | 大数精确、ETag 不冒充 MD5、修改时间不可伪造 |
 | SetModTime | 调查持久时间设置接口 | 无能力时返回对应不支持错误；Precision 使用 fs.ModTimeNotSupported，而不是只改内存后成功 |
 
-优先可选能力：Move、DirMove、Copy、About、PutStream。未经验证不注册可选能力；rclone 可能回退到复制/删除，此时必须明确失去服务端 rename 效率/原子性。ChangeNotify、ListR、元数据/xattr、分片写接口后置。`OpenChunkWriter` 不是实现内部并行 multipart 的前提。
+可选能力包括 Move、DirMove、Copy、About、MimeType、受保护的 Purge 和 PutStream。各项开关和回退限制见[组件复用说明](rclone-reuse.md)。ChangeNotify、ListR、元数据/xattr 和公开的分片写接口仍后置。可选流式分片内部使用 rclone 的私有适配器，外部写入仍须经过路径与日志检查。
 
 rclone v1.75.1 内置 hash 集合没有通用的 SMH CRC64 类型；先将 CRC64 留在上传内部校验，`Hashes()` 不虚报 MD5/SHA。跨端验收仍下载计算 SHA-256。若增加 rclone hash 类型，另行验证算法与上游约定。
 
@@ -67,7 +67,7 @@ rclone v1.75.1 内置 hash 集合没有通用的 SMH CRC64 类型；先将 CRC64
 | 完整列表 | FsListDirRoot、FsListSubdir、FsListLevel2、FsListFile1and2 |
 | 内容读取 | ObjectSize、ObjectOpen、ObjectOpenSeek、ObjectOpenRange、ObjectPartialRead、ObjectOpenFingerprint |
 | 更新/删除 | ObjectUpdate、ObjectRemove、ObjectModTime、ObjectSetModTime、ObjectHashes |
-| 服务端操作（启用对应能力时必测） | FsCopy、FsMove、FsDirMove、ObjectAbout、FsPutStream |
+| 服务端操作（启用对应能力时必测） | FsCopy、FsMove、FsDirMove、FsPurge、FsPurgeRoot、ObjectAbout、ObjectMimeType、FsPutStream |
 
 未注册能力而 SKIP，不算该能力通过。未知长度允许按后端合同返回错误的测试，也不等于 Finder 未知长度写入需求已满足。分片大小配置需要接入 fstests 的相关选项，单纯内部实现 multipart 不保证 chunk 测试实际覆盖边界。
 
