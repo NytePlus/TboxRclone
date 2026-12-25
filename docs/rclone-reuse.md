@@ -1,0 +1,68 @@
+# SJTU 后端与 rclone 的分工
+
+本文记录 [#19](https://github.com/NytePlus/TboxRclone/issues/19) 的实现和验证边界。对照版本为 [rclone-tced-oot 的 tced.go，4fd54c4](https://github.com/Young-Lord/rclone-tced-oot/blob/4fd54c4834d757c467e2900e7ee4e63ae9254066/backend/tced/tced.go) 和 [本仓库固定的 rclone](https://github.com/rclone/rclone/tree/b93b73bcb08fc981fac11b24218aaf205eb0c656)。适用条件为单个受控写入客户端、同一个私有状态目录和所有权登记目录，详见[并发契约](concurrency-contract.md)。
+
+## 功能与入口
+
+| 功能 | 如何使用 | 限制 |
+|---|---|---|
+| [#14](https://github.com/NytePlus/TboxRclone/issues/14) 空间用量 | `tboxrclone about sjtu:` 或添加 `--json` | 使用当前空间的计数。缺失值和无限配额没有可报告的字节上限。真实的 0 会保留 |
+| [#15](https://github.com/NytePlus/TboxRclone/issues/15) MIME | `Object.MimeType`、WebDAV GET、HEAD 和 PROPFIND | 只读元数据。无有效提示时使用 rclone 的文件名规则 |
+| [#12](https://github.com/NytePlus/TboxRclone/issues/12) 同空间文件复制 | 同一配置的 `copy`、`copyto` 可调用 `Fs.Copy` | 需要 `lab_writes`，替换还需要 `lab_overwrite`。WebDAV COPY 仍使用原有流式路径 |
+| [#13](https://github.com/NytePlus/TboxRclone/issues/13) 整目录移到回收站 | 通过 Go 后端显式调用 `Fs.Purge` | 默认禁止。需要 `lab_writes`、`lab_delete`、`lab_purge` 全部开启。定制 CLI 没有新增通用递归删除命令 |
+
+容量来自 [SMH 空间用量接口](https://intl.cloud.tencent.com/zh/document/product/1283/75424)。只接受与配置精确匹配的单一空间。解码后保留字节整数，`null` 容量与字段缺失在 SMH 层分开表示。不给未知的空闲量补零，也不通过总量减去已用量推算。认证失败和网络错误直接报告。
+
+文件类型取自列表与详情中的 `contentType`。Go 的 MIME 解析器会检查并规范化类型及参数。空值、通配符、换行、无效类型和通用二进制提示会回退到 `fs.MimeTypeFromName`。列表不会额外逐个查询文件。更新成功后使用新元数据。WebDAV 补丁只在 GET 或 HEAD、响应未预设类型且后端声明支持读取 MIME 时填入该值，避免服务为了嗅探类型而读取无扩展名文件。
+
+## 复用决策
+
+| 关注点 | 采用的实现 | SJTU 仍负责的检查 |
+|---|---|---|
+| HTTP 控制请求 | [rclone lib/rest](https://github.com/rclone/rclone/blob/b93b73bcb08fc981fac11b24218aaf205eb0c656/lib/rest/rest.go) 的请求构造和发送 | 按段转义、个人空间凭据、禁用重定向和请求体重放、限制响应大小、清洗错误、解析业务状态和数组 |
+| 节流与重试 | [lib/pacer](https://github.com/rclone/rclone/blob/b93b73bcb08fc981fac11b24218aaf205eb0c656/lib/pacer/pacer.go) 的 `CallNoRetry` | 同一 SMH 客户端内的控制请求共享节奏。429 与 503 触发退避。仅 GET、HEAD 的瞬时传输错误使用既有只读重试预算，数据分片续签和恢复另行判断 |
+| 文件名和范围 | `encoder.MultiEncoder`、`RangeOption.Decode` 和 `SeekOption` | 保留原始编码和路径边界。路径占用按 Unicode 折叠及 NFC 取比较键。响应必须符合请求的版本、206、Content-Range 和字节数 |
+| 认证和数据面 | 复用现有 SMH 个人空间令牌刷新和签名传输 | 控制面令牌与数据面请求隔离。授权失败使原令牌失效，写请求只发送一次。日志不保存临时签名、授权头或完整请求 URL |
+| 分片 | 可选流式路径复用 [lib/multipart.UploadMultipart](https://github.com/rclone/rclone/blob/b93b73bcb08fc981fac11b24218aaf205eb0c656/lib/multipart/multipart.go) 的读取、缓冲池及并发控制 | 由私有适配器处理 SJTU 一基分片号、批量签名与续签。后端未向外开放绕过路径占用和持久化意图的 `OpenChunkWriter` |
+| 目录移动 | 保留 `treebackup` | 要先备份完整源树，再发一次目录移动请求。成本随整棵树增长。要取消备份，需先证明服务端在部分失败、崩溃和确认丢失时仍能恢复原树 |
+| rclone 版本 | 保留固定 gitlink 和现有五份补丁 | 上游已纳入的修复无需重复维护。MIME 处理复用现有 WebDAV 请求上下文。剩余差异有上游等价实现并通过重放和回归后再逐项移除 |
+
+## 三种上传模式
+
+在已有的 `[sjtu]` 配置中选择 `upload_mode`。现有配置无须迁移。切换前处理完未决操作，确保有权重新提供流式上传的原始数据。
+
+| 模式 | 选择条件 | 本地资源与中断恢复 |
+|---|---|---|
+| `durable`，默认 | 所有输入 | 保存完整可校验的本地内容和分片进度。可在新的进程中恢复未提交会话 |
+| `simple` | 已知长度的新文件，1 字节至 1 MiB | 使用一次签名 PUT。输入直接交给传输层，签名不能续期。失败后可能需要重新提供整个文件 |
+| `multipart` | 已知长度且非空的新文件 | 按窗口发送，默认 4 片 × 4 MiB，每个上传最多 64 MiB 的逻辑分片窗口。内存池、协议缓冲及回读另计。进程重启后无法自行补发缺失分片 |
+
+所有模式都检查 `max_upload`。空文件、长度未知、已有目标以及超出简单上传阈值的 `simple` 输入都保留持久化流程。WebDAV 的预期长度只对对应实例和路径有效，仍须核对输入实际结束位置。出现错误时不会自动改换模式或重复初始化。1 MiB 是本项目实验阈值。依据为 [SMH 简单上传协议](https://cloud.tencent.com/document/product/1339/71132) 与本仓库[简单上传不能续签的实测](api.md#8-小文件恢复和创建竞争的部署结论)。本次未验证交大云盘简单上传的最大文件大小。
+
+两种流式模式在读取前保存意图，取得会话后保存标识，在输入顺序上计算 SHA-256。即使最后一次读取恰好填满分片，也要保留同时返回的非 EOF 错误。确认前的失败只尝试中止经过身份核对的临时会话，清理最多等待 5 秒，不删除正式路径。确认前持久化完整摘要。确认后核对原会话和目标路径，再对绑定版本的完整内容回读计算 SHA-256。确认响应丢失时仅按原会话查询，禁止再次确认。进程丢失后可用 `tbox-state` 核对已提交的流式记录，无法用 `-resume` 重建缺失的输入。
+
+## 文件复制与目录回收
+
+[文件复制协议](https://cloud.tencent.com/document/product/1339/71142)要求父目录已存在，默认冲突策略可能更名。后端先检查同一服务、库、空间、写入根、状态目录及编码，取得源读占用和目标写占用，核对源版本并准备父目录。新建使用 `ask`。显式允许覆盖时检查父目录中的真实拼写，使用 `overwrite`，不预删目标。服务端没有跨客户端条件替换保证。跨空间等不支持的组合可在提交前返回 `fs.ErrorCantCopy`。权限、占用、冲突和已提交后的失败均阻止自动转为本机传输。
+
+复制成功需要精确路径回执以及一致的目标元数据。源提供 CRC64 时核对它，否则要求不透明的 ETag 相同。这里没有把 ETag 当作内容哈希。正常复制没有正文传输，测试另外打开源和目标独立比对。服务端更名、空回执、更换版本或查询失败都会保留未决状态。
+
+[目录回收协议](https://cloud.tencent.com/document/product/1339/138754)依赖媒体库已开启回收站。**管理员确认保留策略并保证配置稳定后才可启用 `lab_purge`。** 操作前还要求当前空间的回收站列表中有仍在保留期内的记录。列表为空、无权限或格式异常时拒绝操作。预检和删除之间仍有配置变化的窗口，接口没有原子性的保留承诺。无法接受风险时保持默认关闭。
+
+- 只允许处理持久化写入根的严格下级目录。空参数先解析为当前 Fs 根。账号根和写入根本身始终受保护。整棵子树持有独占写权限，未决操作或活动读写会阻止回收。
+- 发送一次 `permanent=0` 和 `directory_only=0` 的请求。成功必须有回收站 ID，并在[回收站列表](https://cloud.tencent.com/document/product/1339/138756)中逐页匹配空间、原路径、目录类型、保留时间，同时原路径须已不存在。单独的 204、404 或部分成功不能证明已回收。
+- 允许普通删除时保留 `Purge` 保护入口。未显式开启递归操作时直接拒绝。返回 `ErrorCantPurge` 或省略该入口会触发上游的逐项删除回退。请勿通过 `--disable Purge` 移除此保护。
+- 普通 `Rmdir` 保留完整判空和 `directory_only=1`。WebDAV 继续使用 `--no-recursive-delete`。后端的递归操作不会改变这两项行为。
+
+复制和目录回收共用[异步任务](https://cloud.tencent.com/document/product/1339/71002)核对流程。任务 ID 先持久化再轮询。每次最多等 30 秒，可用原 ID 继续只读查询。任务未完成、失败、只返回无结果状态、回执缺失或新对象占据原路径时都不报告完成。无可靠凭据的未决操作继续占用相关路径，需人工核对，不能直接删除日志或重放请求。
+
+## 可重复验证
+
+```sh
+sh scripts/rclone-patches.sh --check
+python3 scripts/check-rclone-patch-replay.py
+docker compose run --rm --no-deps -T go-tests go test -race -count=1 -timeout=12m ./...
+docker compose run --rm --no-deps -T go-tests go vet ./...
+```
+
+默认测试不使用真实空间。GitHub 的 Integration tests 逐项要求 `FsCopy`、`FsPurge`、`FsPurgeRoot`、`ObjectAbout` 和 `ObjectMimeType` 通过，还运行 CLI、WebDAV 请求头、非空目录删除、流式上传与中断重传测试。Unit tests 包含协议拒绝、响应丢失、错误任务、异步恢复、输入错误、同大小内容损坏和配置边界。桌面挂载验收和真实云端写入留在单独的验证范围内。

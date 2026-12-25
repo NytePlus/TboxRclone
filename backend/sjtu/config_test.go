@@ -24,6 +24,9 @@ func TestRuntimePolicyComesFromBackendConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := fsys.(*Fs)
+	if f.Opt.UploadMode != "durable" || f.Opt.LabPurge || f.Features().Purge != nil || f.Features().Copy != nil {
+		t.Fatal("unexpected write or upload defaults")
+	}
 	if f.Client.HTTP.Timeout != 17*time.Second || f.Client.ReadRetries != 1 || f.Client.ReadRetryDelay != 350*time.Millisecond || f.Client.ReadChunkSize != 5<<20 || f.Client.VerifyWorkers != 3 {
 		t.Fatalf("read policy not applied: %+v", f.Client)
 	}

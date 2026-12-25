@@ -24,26 +24,29 @@ import (
 )
 
 type contractNode struct {
-	path     string
-	dir      bool
-	data     []byte
-	etag     string
-	modified time.Time
+	path        string
+	contentType string
+	dir         bool
+	data        []byte
+	etag        string
+	modified    time.Time
 }
 
 type contractUpload struct {
 	path, strategy, id string
 	parts              map[int][]byte
 	confirmed          bool
+	simple             bool
 }
 
 type contractSMH struct {
-	t       *testing.T
-	server  *httptest.Server
-	mu      sync.Mutex
-	nodes   map[string]*contractNode
-	uploads map[string]*contractUpload
-	serial  atomic.Uint64
+	t        *testing.T
+	server   *httptest.Server
+	mu       sync.Mutex
+	nodes    map[string]*contractNode
+	uploads  map[string]*contractUpload
+	recycled []map[string]any
+	serial   atomic.Uint64
 }
 
 type loopbackOnlyTransport struct {
@@ -63,6 +66,7 @@ func newContractSMH(t *testing.T) *contractSMH {
 	s := &contractSMH{t: t, nodes: map[string]*contractNode{}, uploads: map[string]*contractUpload{}}
 	s.putDir("codex-api-lab")
 	s.putDir("codex-api-lab/local-contract")
+	s.recycled = []map[string]any{recycleFixture(1, "codex-api-lab/previous")}
 	s.server = httptest.NewTLSServer(http.HandlerFunc(s.serveHTTP))
 	t.Cleanup(s.server.Close)
 	return s
@@ -86,7 +90,7 @@ func (s *contractSMH) item(n *contractNode) map[string]any {
 	return map[string]any{
 		"name": name, "path": strings.Split(n.path, "/"), "type": typ,
 		"size": len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
-		"modificationTime": n.modified,
+		"modificationTime": n.modified, "contentType": n.contentType,
 	}
 }
 
@@ -130,6 +134,14 @@ func (s *contractSMH) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p string) {
+	if kind == "recycled" && r.Method == http.MethodGet && p == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"totalNum": len(s.recycled), "contents": s.recycled})
+		return
+	}
+	if kind == "usage" && r.Method == http.MethodGet && r.URL.Path == "/api/v1/usage/local-library/local-space" {
+		writeJSON(w, http.StatusOK, []map[string]any{{"spaceId": "local-space", "capacity": "9007199254740993", "size": 122, "availableSpace": "9007199254740871"}})
+		return
+	}
 	if kind == "directory" {
 		s.handleDirectory(w, r, p)
 		return
@@ -150,6 +162,8 @@ func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p 
 		s.uploadState(w, p)
 	case r.Method == http.MethodGet:
 		s.getFile(w, r, p)
+	case r.Method == http.MethodPut && q.Has("filesize"):
+		s.beginUpload(w, r, p)
 	case r.Method == http.MethodPut:
 		s.move(w, r, p, false)
 	case r.Method == http.MethodDelete && q.Has("upload"):
@@ -206,7 +220,17 @@ func (s *contractSMH) handleDirectory(w http.ResponseWriter, r *http.Request, p 
 		s.putDir(p)
 		writeJSON(w, http.StatusOK, map[string]any{})
 	case r.Method == http.MethodDelete:
-		s.deleteNode(w, p, true)
+		if q.Get("permanent") != "0" {
+			s.t.Error("directory deletion must request trash")
+			w.WriteHeader(http.StatusBadRequest)
+		} else if q.Get("directory_only") == "0" {
+			s.trashDirectory(w, p)
+		} else if q.Get("directory_only") == "1" {
+			s.deleteNode(w, p, true)
+		} else {
+			s.t.Error("directory deletion omitted explicit semantics")
+			w.WriteHeader(http.StatusBadRequest)
+		}
 	default:
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"code": "MethodNotAllowed"})
 	}
@@ -221,6 +245,14 @@ func (s *contractSMH) beginUpload(w http.ResponseWriter, r *http.Request, p stri
 	id := fmt.Sprintf("upload-%d", s.serial.Add(1))
 	u := &contractUpload{path: p, strategy: strategy, id: id, parts: map[int][]byte{}}
 	s.uploads[id] = u
+	if r.Method == http.MethodPut {
+		u.simple = true
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"domain": s.server.URL, "path": "/data/" + id, "confirmKey": id,
+			"headers": map[string]string{"x-local-contract": "1"},
+		})
+		return
+	}
 	s.writeUpload(w, u, requestedParts(r))
 }
 
@@ -263,6 +295,9 @@ func (s *contractSMH) putPart(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.uploads[id]
+	if u != nil && u.simple && r.URL.RawQuery == "" {
+		number = 1
+	}
 	if u == nil || number < 1 || r.Header.Get("x-local-contract") != "1" {
 		http.Error(w, "unknown upload", http.StatusNotFound)
 		return
@@ -308,7 +343,11 @@ func (s *contractSMH) uploadState(w http.ResponseWriter, id string) {
 	for number, data := range u.parts {
 		parts = append(parts, map[string]any{"PartNumber": number, "Size": len(data), "ETag": fmt.Sprintf("\"part-%d\"", number)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": u.confirmed, "uploadId": u.id, "parts": parts, "path": strings.Split(u.path, "/")})
+	uploadID := u.id
+	if u.simple {
+		uploadID = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"confirmed": u.confirmed, "uploadId": uploadID, "parts": parts, "path": strings.Split(u.path, "/")})
 }
 
 func (s *contractSMH) getFile(w http.ResponseWriter, r *http.Request, p string) {
@@ -343,10 +382,15 @@ func (s *contractSMH) getFile(w http.ResponseWriter, r *http.Request, p string) 
 
 func (s *contractSMH) move(w http.ResponseWriter, r *http.Request, target string, directory bool) {
 	var body struct {
-		From string `json:"from"`
+		From     string `json:"from"`
+		CopyFrom string `json:"copyFrom"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || body.From == "" {
+	if json.NewDecoder(r.Body).Decode(&body) != nil || (body.From == "") == (body.CopyFrom == "") {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"code": "Invalid"})
+		return
+	}
+	if body.CopyFrom != "" {
+		s.copyFile(w, body.CopyFrom, target, r.URL.Query().Get("conflict_resolution_strategy"))
 		return
 	}
 	s.moveDecoded(w, body.From, target, directory, r.URL.Query().Get("conflict_resolution_strategy"))
@@ -424,7 +468,7 @@ func TestBackendContract(t *testing.T) {
 		"type": "sjtu", "endpoint": sim.server.URL, "library_id": "local-library", "space_id": "local-space",
 		"token_file": token, "state_dir": root + "/state", "ownership_dir": root + "/owners",
 		"lab_writes": "true", "lab_overwrite": "true", "lab_delete": "true", "lab_move": "true",
-		"max_spool": "1G", "max_upload": "128M",
+		"max_spool": "1G", "max_upload": "128M", "lab_purge": "true",
 	}
 	extra := make([]fstests.ExtraConfigItem, 0, len(values))
 	for k, v := range values {

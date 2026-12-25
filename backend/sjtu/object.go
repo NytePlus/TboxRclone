@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -12,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/nyte/TboxRclone/internal/sjtu/transfer"
@@ -19,6 +21,36 @@ import (
 	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 )
+
+// Info can echo the requested case even when the stored spelling differs.
+// Before replacing or removing an existing entry, check the parent listing.
+func (f *Fs) exactLeaf(ctx context.Context, p string, previous smh.Item) (bool, error) {
+	actual := previous.Name
+	if actual == "" && len(previous.Path) != 0 {
+		actual = previous.Path[len(previous.Path)-1]
+	}
+	want := path.Base(p)
+	if actual != "" && actual != want {
+		return false, nil
+	}
+	siblings, err := f.Client.List(ctx, path.Dir(p))
+	if err != nil {
+		return false, fmt.Errorf("cannot verify exact target name: %w", err)
+	}
+	key := cloudpath.Key(want)
+	exact := false
+	for _, sibling := range siblings {
+		if sibling.Name == want {
+			exact = true
+		} else if cloudpath.Key(sibling.Name) == key {
+			return false, nil
+		}
+	}
+	if !exact {
+		return false, errors.New("target missing from parent listing")
+	}
+	return true, nil
+}
 
 func (o *Object) Fs() fs.Info    { return o.Backend }
 func (o *Object) Remote() string { return o.RemotePath }
@@ -33,6 +65,25 @@ func (o *Object) ModTime(context.Context) time.Time               { return o.Ite
 func (o *Object) Storable() bool                                  { return true }
 func (o *Object) Hash(context.Context, hash.Type) (string, error) { return "", hash.ErrUnsupported }
 func (o *Object) SetModTime(context.Context, time.Time) error     { return fs.ErrorCantSetModTime }
+
+// MimeType uses only metadata captured by List, NewObject or Update. A generic
+// binary value provides no useful hint, so let rclone consult the filename.
+func (o *Object) MimeType(context.Context) string {
+	if o == nil {
+		return ""
+	}
+	raw := string(o.Item.ContentType)
+	if raw != "" && !strings.ContainsAny(raw, "\r\n\x00") {
+		media, params, err := mime.ParseMediaType(raw)
+		major, minor, ok := strings.Cut(media, "/")
+		if err == nil && ok && major != "" && minor != "" && !strings.Contains(media, "*") && media != "application/octet-stream" {
+			if formatted := mime.FormatMediaType(media, params); formatted != "" {
+				return formatted
+			}
+		}
+	}
+	return fs.MimeTypeFromName(o.Remote())
+}
 
 // Open rejects unsupported mandatory options and invalid or unbound ranges.
 func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
@@ -135,6 +186,14 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s", size,
 			durations["staging"], inputTiming.elapsed, inputTiming.calls, durations["preflight"], durations["transfer_verify"], durations["final_info"], time.Since(timingStart))
 	}()
+	if o.streamCandidate(size) {
+		nextPhase("preflight")
+		handled, err := o.streamNewFile(ctx, session, p, size, inputTiming, src, nextPhase)
+		if handled {
+			return err
+		}
+		nextPhase("staging")
+	}
 	r, e := s.Prepare(ctx, scope, p, inputTiming, size, int64(f.Opt.MaxUpload))
 	if e != nil {
 		if errors.Is(e, journal.ErrPending) {
@@ -159,43 +218,15 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		if previous.Type == "dir" {
 			return fail(fs.ErrorIsDir)
 		}
-		// SMH resolves path lookups case-insensitively. A request for case.bin
-		// may therefore return the existing Case.bin. Treat that as a visible
-		// name collision instead of silently overwriting an object whose exact
-		// name differs and leaving the VFS cache with two impossible entries.
-		actualName := previous.Name
-		if actualName == "" && len(previous.Path) != 0 {
-			actualName = previous.Path[len(previous.Path)-1]
+		exact, nameErr := f.exactLeaf(ctx, p, previous)
+		if nameErr != nil {
+			return fail(nameErr)
 		}
-		requestedName := path.Base(p)
-		caseVariant := ""
-		if actualName != "" && actualName != requestedName {
-			caseVariant = actualName
-		}
-		// Info may echo the spelling from the requested path even when SMH
-		// resolved a differently-cased object. The parent listing is the source
-		// of truth for the stored leaf name.
-		siblings, listErr := f.Client.List(ctx, path.Dir(p))
-		if listErr != nil {
-			return fail(fmt.Errorf("cannot verify exact overwrite target name: %w", listErr))
-		}
-		exact := false
-		for _, sibling := range siblings {
-			if sibling.Name == requestedName {
-				exact = true
-				break
-			}
-			if strings.EqualFold(sibling.Name, requestedName) {
-				caseVariant = sibling.Name
-			}
-		}
-		if caseVariant != "" {
+		if !exact {
 			// Keep the record create-only so the SMH API's native "ask"
 			// strategy returns its duplicate-name conflict. Do not translate a
 			// case-only collision into the overwrite strategy.
 			r.Overwrite = false
-		} else if !exact {
-			return fail(errors.New("overwrite target missing from parent listing"))
 		} else if !f.Opt.LabOverwrite {
 			return fail(errors.New("overwrite requires explicit lab_overwrite and the single-controlled-client contract"))
 		} else if previous.ETag == "" {
@@ -249,6 +280,7 @@ func (r *timedUploadInput) Read(p []byte) (int, error) {
 
 var _ fs.Fs = (*Fs)(nil)
 var _ fs.Object = (*Object)(nil)
+var _ fs.MimeTyper = (*Object)(nil)
 var _ fs.PutStreamer = (*Fs)(nil)
 
 type httpStatusError struct {

@@ -2,7 +2,6 @@
 package smh
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,9 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
+	"github.com/rclone/rclone/lib/rest"
 )
 
 // ErrUnknown means a mutation may have executed and must not be replayed.
@@ -75,16 +75,35 @@ func (n *Int64) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MediaType is optional metadata. A malformed hint must not hide an entire
+// listing or prevent opening a file whose other metadata is valid.
+type MediaType string
+
+func (m *MediaType) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		s = ""
+	}
+	*m = MediaType(s)
+	return nil
+}
+
 // Item is a file or directory; ETag is an opaque validator, not an MD5 hash.
 type Item struct {
-	Name     string    `json:"name"`
-	Path     []string  `json:"path"`
-	Type     string    `json:"type"`
-	Size     Int64     `json:"size"`
-	ETag     string    `json:"eTag"`
-	CAS      string    `json:"contentCas"`
-	Inode    string    `json:"inode"`
-	Modified time.Time `json:"modificationTime"`
+	Name        string    `json:"name"`
+	Path        []string  `json:"path"`
+	Type        string    `json:"type"`
+	ContentType MediaType `json:"contentType,omitempty"`
+	Size        Int64     `json:"size"`
+	ETag        string    `json:"eTag"`
+	CRC64       Checksum  `json:"crc64,omitempty"`
+	CAS         string    `json:"contentCas"`
+	Inode       string    `json:"inode"`
+	Modified    time.Time `json:"modificationTime"`
+}
+
+func (i Item) IsFile() bool {
+	return i.Type == "file" || i.Type == "image" || i.Type == "video"
 }
 
 // Upload contains short-lived data-plane credentials; never persist or log it.
@@ -130,6 +149,7 @@ type Client struct {
 	TransferRetries          int
 	TransferRetryDelay       time.Duration
 	invalidateToken          func(string)
+	pacer                    *controlPacer
 }
 
 // New constructs a client with bounded requests and no automatic redirects.
@@ -141,7 +161,7 @@ func New(endpoint, library, space, tokenFile string) (*Client, error) {
 	if library == "" || space == "" || strings.ContainsAny(library+space, "/\\?#") {
 		return nil, errors.New("library_id and space_id are required identifiers")
 	}
-	return &Client{Endpoint: strings.TrimRight(endpoint, "/"), Library: library, Space: space,
+	return &Client{pacer: newControlPacer(), Endpoint: strings.TrimRight(endpoint, "/"), Library: library, Space: space,
 		HTTP:        &http.Client{Timeout: defaults.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		ReadRetries: defaults.ReadRetries, ReadRetryDelay: defaults.ReadRetryDelay,
 		ReadChunkSize: defaults.ReadChunkSize, VerifyWorkers: defaults.VerifyWorkers,
@@ -164,30 +184,11 @@ func New(endpoint, library, space, tokenFile string) (*Client, error) {
 }
 
 // ValidatePath refuses traversal and ambiguous separators, preserving Unicode exactly.
-func ValidatePath(p string) error {
-	if p == "" {
-		return nil
-	}
-	if !utf8.ValidString(p) || strings.ContainsAny(p, "\x00\\") {
-		return errors.New("invalid path")
-	}
-	for _, s := range strings.Split(p, "/") {
-		if s == "" || s == "." || s == ".." {
-			return errors.New("invalid path segment")
-		}
-	}
-	return nil
-}
+func ValidatePath(p string) error { return cloudpath.ValidatePath(p) }
 
-// PathWithinRoot reports whether a validated cloud path is the configured
-// remote root or one of its descendants. An empty root never authorizes a
-// write: callers must select an explicit remote directory.
-func PathWithinRoot(root, p string) bool {
-	if root == "" || ValidatePath(root) != nil || ValidatePath(p) != nil {
-		return false
-	}
-	return p == root || strings.HasPrefix(p, root+"/")
-}
+// PathWithinRoot checks the exact write boundary, retaining the original case.
+func PathWithinRoot(root, p string) bool { return cloudpath.PathWithinRoot(root, p) }
+
 func escape(p string) string {
 	a := strings.Split(p, "/")
 	for i := range a {
@@ -195,132 +196,37 @@ func escape(p string) string {
 	}
 	return strings.Join(a, "/")
 }
-func (c *Client) address(ctx context.Context, kind, p string, q url.Values) (string, error) {
+func (c *Client) controlOptions(ctx context.Context, kind, p string, q url.Values) (*rest.Opts, error) {
 	if err := ValidatePath(p); err != nil {
-		return "", err
+		return nil, err
 	}
 	token, err := c.Token(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	values := url.Values{}
 	for k, v := range q {
 		values[k] = append([]string(nil), v...)
 	}
 	values.Set("access_token", token)
-	return c.Endpoint + "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space) + "/" + escape(p) + "?" + values.Encode(), nil
+	resource := "/api/v1/" + kind + "/" + escape(c.Library) + "/" + escape(c.Space)
+	if p != "" || kind != "usage" && kind != "recycled" {
+		resource += "/" + escape(p)
+	}
+	return &rest.Opts{RootURL: c.Endpoint, Path: resource, Parameters: values}, nil
+}
+func (c *Client) address(ctx context.Context, kind, p string, q url.Values) (string, error) {
+	opts, err := c.controlOptions(ctx, kind, p, q)
+	if err != nil {
+		return "", err
+	}
+	return opts.RootURL + opts.Path + "?" + opts.Parameters.Encode(), nil
 }
 func safeTransportError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return classifyTransportError(err)
-}
-
-// JSON bounds retries of failed read-only transport requests. Mutations and
-// explicit HTTP/protocol errors are never automatically retried.
-func (c *Client) JSON(ctx context.Context, method, kind, p string, q url.Values, in, out any) error {
-	retries, delay := c.ReadRetries, c.ReadRetryDelay
-	if retries == 0 && delay == 0 {
-		retries, delay = defaults.ReadRetries, defaults.ReadRetryDelay
-	}
-	for attempt := 0; ; attempt++ {
-		err := c.jsonOnce(ctx, method, kind, p, q, in, out)
-		if (method != http.MethodGet && method != http.MethodHead) ||
-			!errors.Is(err, ErrTransport) || attempt >= retries || ctx.Err() != nil {
-			return err
-		}
-		timer := time.NewTimer(time.Duration(attempt+1) * delay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
-	}
-}
-
-func (c *Client) jsonOnce(ctx context.Context, method, kind, p string, q url.Values, in, out any) error {
-	address, err := c.address(ctx, kind, p, q)
-	if err != nil {
-		return err
-	}
-	var body io.Reader
-	if in != nil {
-		b, e := json.Marshal(in)
-		if e != nil {
-			return e
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, address, body)
-	if err != nil {
-		return errors.New("invalid request")
-	}
-	req.Header.Set("Content-Type", "application/json")
-	// GetBody would permit net/http to replay a request after a connection failure.
-	req.GetBody = nil
-	mutation := method != "GET" && method != "HEAD"
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		e := safeTransportError(ctx, err)
-		if mutation {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	defer resp.Body.Close()
-	c.rejectExpiredToken(req, resp)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		e := &Error{Status: resp.StatusCode, Code: readErrorCode(resp.Body)}
-		if mutation && (resp.StatusCode >= 500 || resp.StatusCode == 408) {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	if resp.StatusCode == 202 {
-		return errors.Join(ErrUnknown, errors.New("asynchronous task requires reconciliation"))
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, defaults.MaxJSONResponseBytes+1))
-	if err != nil {
-		e := safeTransportError(ctx, err)
-		if mutation {
-			return errors.Join(ErrUnknown, e)
-		}
-		return e
-	}
-	if int64(len(b)) > defaults.MaxJSONResponseBytes {
-		return unknownProtocol(mutation)
-	}
-	if len(b) == 0 {
-		if out != nil {
-			if mutation {
-				return errors.Join(ErrUnknown, ErrProtocol)
-			}
-			return ErrProtocol
-		}
-		return nil
-	}
-	var envelope struct {
-		Code   json.RawMessage `json:"code"`
-		Task   json.RawMessage `json:"taskId"`
-		Status json.RawMessage `json:"status"`
-	}
-	if json.Unmarshal(b, &envelope) != nil {
-		return unknownProtocol(mutation)
-	}
-	if len(envelope.Task) > 0 && string(envelope.Task) != "null" {
-		return errors.Join(ErrUnknown, errors.New("asynchronous task not complete"))
-	}
-	for _, v := range []json.RawMessage{envelope.Code, envelope.Status} {
-		if len(v) > 0 && string(v) != "0" && string(v) != "\"0\"" && string(v) != "null" {
-			return unknownProtocol(mutation)
-		}
-	}
-	if out != nil && json.Unmarshal(b, out) != nil {
-		return unknownProtocol(mutation)
-	}
-	return nil
 }
 
 func readErrorCode(body io.Reader) string {

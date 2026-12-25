@@ -19,6 +19,15 @@ func clientAt(t *testing.T, h http.HandlerFunc) *Client {
 	t.Cleanup(s.Close)
 	return &Client{Endpoint: s.URL, Library: "lib", Space: "space", Token: func(context.Context) (string, error) { return "SECRET", nil }, HTTP: s.Client()}
 }
+func TestMalformedContentTypeIsOnlyAHint(t *testing.T) {
+	for _, value := range []string{"null", "0", "false", "[]", "{}"} {
+		item := Item{ContentType: "stale"}
+		if err := json.Unmarshal([]byte(`{"contentType":`+value+`,"name":"foo"}`), &item); err != nil || item.ContentType != "" || item.Name != "foo" {
+			t.Fatalf("invalid contentType %s: %+v, %v", value, item, err)
+		}
+	}
+}
+
 func TestUnitU01Paths(t *testing.T) {
 	names := []string{"中文/😀%#?+\"", "a/e\u0301", "a/é", "a/A", "a/a"}
 	for _, p := range names {

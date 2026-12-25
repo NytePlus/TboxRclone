@@ -17,6 +17,8 @@ import (
 
 	"github.com/nyte/TboxRclone/internal/durablefile"
 	"github.com/nyte/TboxRclone/internal/localfile"
+	"github.com/nyte/TboxRclone/internal/pathclaims"
+	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 )
 
 // Record is the durable upload state; it contains no access token or signed URL.
@@ -28,6 +30,8 @@ type Record struct {
 	Kind          string          `json:"kind,omitempty"`
 	SourcePath    string          `json:"source_path,omitempty"`
 	RecycledID    string          `json:"recycled_item_id,omitempty"`
+	TaskID        string          `json:"task_id,omitempty"`
+	SourceCRC64   string          `json:"source_crc64,omitempty"`
 	Scope         string          `json:"scope"`
 	WriteRoot     string          `json:"write_root,omitempty"`
 	Path          string          `json:"path"`
@@ -229,18 +233,19 @@ func (s *Store) pending(scope, p string, tree bool) error {
 	if e != nil {
 		return e
 	}
+	candidate := "/" + cloudpath.Key(p)
 	for _, r := range records {
-		overlap := false
+		if r.Scope != scope || r.State == "Committed" || r.State == "Aborted" || r.State == "Rejected" {
+			continue
+		}
+		reservesTree := r.Kind == "rmdir" || r.Kind == "dirmove" || r.Kind == "purge"
 		for _, reserved := range []string{r.Path, r.SourcePath} {
 			if reserved == "" {
 				continue
 			}
-			if reserved == p || (tree && strings.HasPrefix(reserved, p+"/")) || ((r.Kind == "rmdir" || r.Kind == "dirmove") && strings.HasPrefix(p, reserved+"/")) {
-				overlap = true
+			if pathclaims.Conflict(candidate, true, tree, "/"+cloudpath.Key(reserved), true, reservesTree) {
+				return fmt.Errorf("%w: operation %s is %s; reconcile before retrying", ErrPending, r.ID, r.State)
 			}
-		}
-		if r.Scope == scope && overlap && r.State != "Committed" && r.State != "Aborted" && r.State != "Rejected" {
-			return fmt.Errorf("%w: operation %s is %s; reconcile before retrying", ErrPending, r.ID, r.State)
 		}
 	}
 	return nil

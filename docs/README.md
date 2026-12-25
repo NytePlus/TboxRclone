@@ -13,6 +13,7 @@
 
 - [单读写客户端与恢复约束](concurrency-contract.md)
 - [交大云盘 API 约束](api.md)
+- [rclone 组件复用、后端能力和三种上传模式](rclone-reuse.md)
 - [rclone 与 WebDAV 契约](rclone-webdav.md)
 
 ## 验收

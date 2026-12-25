@@ -5,6 +5,7 @@ import (
 	_ "github.com/nyte/TboxRclone/backend/sjtu"
 	_ "github.com/rclone/rclone/backend/local"
 	"github.com/rclone/rclone/cmd"
+	_ "github.com/rclone/rclone/cmd/about"
 	_ "github.com/rclone/rclone/cmd/cat"
 	_ "github.com/rclone/rclone/cmd/check"
 	_ "github.com/rclone/rclone/cmd/cmount"
