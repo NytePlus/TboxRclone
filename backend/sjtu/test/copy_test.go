@@ -53,7 +53,7 @@ func oneRemoteRecord(t *testing.T, f *Fs) journal.Record {
 	if err != nil || len(rs) != 1 {
 		t.Fatalf("records=%d, err=%v", len(rs), err)
 	}
-	if !rs[0].SpoolReleased || rs[0].SHA256 != "" {
+	if !rs[0].SpoolReleased || (!rs[0].Streaming() && rs[0].SHA256 != "") {
 		t.Fatal("unexpected local payload")
 	}
 	if _, err = os.Stat(filepath.Join(f.Opt.StateDir, rs[0].ID+".data")); !os.IsNotExist(err) {
@@ -91,7 +91,7 @@ func TestServerSideCopy(t *testing.T) {
 	for _, overwrite := range []bool{false, true} {
 		t.Run(map[bool]string{false: "new", true: "overwrite"}[overwrite], func(t *testing.T) {
 			sim := newContractSMH(t)
-			f := capabilityFS(t, sim, configmap.Simple{"max_upload": "1", "max_spool": "1"})
+			f := capabilityFS(t, sim, configmap.Simple{"max_upload": "1B", "max_spool": "1B"})
 			const data = "cloud-only source bytes"
 			sim.seedFile("源 +.txt", data, "text/plain")
 			name, strategy := "nested/new.txt", "ask"

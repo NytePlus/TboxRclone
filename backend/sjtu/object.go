@@ -186,6 +186,14 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		fs.Infof(o, "upload timing: bytes=%d staging=%s input_read=%s input_reads=%d preflight=%s transfer_verify=%s final_info=%s total=%s", size,
 			durations["staging"], inputTiming.elapsed, inputTiming.calls, durations["preflight"], durations["transfer_verify"], durations["final_info"], time.Since(timingStart))
 	}()
+	if o.streamCandidate(size) {
+		nextPhase("preflight")
+		handled, err := o.streamNewFile(ctx, session, p, size, inputTiming, src, nextPhase)
+		if handled {
+			return err
+		}
+		nextPhase("staging")
+	}
 	r, e := s.Prepare(ctx, scope, p, inputTiming, size, int64(f.Opt.MaxUpload))
 	if e != nil {
 		if errors.Is(e, journal.ErrPending) {

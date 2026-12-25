@@ -3,6 +3,8 @@ package recovery
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"strings"
@@ -30,7 +32,7 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 	if r.Kind == "delete" || r.Kind == "rmdir" {
 		return reconcileDelete(ctx, s, c, r)
 	}
-	if r.Kind != "" && r.Kind != "upload" {
+	if r.Kind != "" && r.Kind != "upload" && !r.Streaming() {
 		return errors.New("unsupported recovery operation")
 	}
 	if r.State == "Committed" {
@@ -42,15 +44,13 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 	if r.ConfirmKey == "" {
 		return errors.New("missing upload session identity")
 	}
-	data, e := s.Data(r)
-	if e != nil {
-		return e
+	if err := checkLocalEvidence(s, r); err != nil {
+		return err
 	}
-	data.Close()
 	var status smh.UploadStatus
 	// SJTU rejects uploadPartInfo generation, but still includes uploaded parts
 	// when no_upload_part_info=1. Omitting this flag returns ParamInvalid (400).
-	if e = c.JSON(ctx, "GET", "file", r.ConfirmKey, url.Values{"upload": {"1"}, "no_upload_part_info": {"1"}}, nil, &status); e != nil {
+	if e := c.JSON(ctx, "GET", "file", r.ConfirmKey, url.Values{"upload": {"1"}, "no_upload_part_info": {"1"}}, nil, &status); e != nil {
 		return e
 	}
 	if !status.Confirmed || strings.Join(status.Path, "/") != r.Path || (r.UploadID != "" && status.UploadID != "" && status.UploadID != r.UploadID) {
@@ -73,11 +73,7 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 	// Remote verification can take arbitrarily long. The local source may have
 	// changed since the initial check, even with its size and mtime preserved.
 	// Revalidate through the spool contract before permitting committed cleanup.
-	verified, e := s.Data(r)
-	if e != nil {
-		return e
-	}
-	if e = verified.Close(); e != nil {
+	if e = checkLocalEvidence(s, r); e != nil {
 		return e
 	}
 	old := r.State
@@ -87,4 +83,20 @@ func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.
 		return e
 	}
 	return nil
+}
+
+func checkLocalEvidence(s *journal.Store, r *journal.Record) error {
+	if r.Streaming() {
+		hash, err := hex.DecodeString(r.SHA256)
+		if err != nil || len(hash) != sha256.Size || r.Size <= 0 || r.Overwrite || !r.SpoolReleased || r.Path == r.WriteRoot ||
+			(r.Kind == "multipart" && r.UploadID == "") {
+			return errors.New("incomplete stream identity or digest")
+		}
+		return nil
+	}
+	data, err := s.Data(r)
+	if err != nil {
+		return err
+	}
+	return data.Close()
 }

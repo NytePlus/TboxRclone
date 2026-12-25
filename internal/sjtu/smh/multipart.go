@@ -2,13 +2,29 @@ package smh
 
 import (
 	"context"
+	"errors"
 	"io"
+	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
-	"strings"
 )
+
+// Simple starts an unpublished, create-only upload. Unlike a multipart
+// session the deployed service cannot renew its signature.
+func (c *Client) Simple(ctx context.Context, path string, size int64) (Upload, error) {
+	if size < 1 || size > defaults.SimpleUploadThreshold || path == "" {
+		return Upload{}, ErrProtocol
+	}
+	var u Upload
+	err := c.JSON(ctx, http.MethodPut, "file", path, url.Values{"filesize": {strconv.FormatInt(size, 10)}, "conflict_resolution_strategy": {"ask"}}, struct{}{}, &u)
+	if err == nil && (u.Key == "" || u.Domain == "" || len(u.Headers) == 0 || u.Path == "" || len(u.Parts) != 0) {
+		err = errors.Join(ErrUnknown, ErrProtocol)
+	}
+	return u, err
+}
 
 // Multipart starts the deployed SJTU part-map protocol, not the newer SDK protocol.
 func (c *Client) Multipart(ctx context.Context, path string, size int64, last int) (Upload, error) {

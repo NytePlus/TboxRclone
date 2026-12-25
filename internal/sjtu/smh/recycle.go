@@ -7,7 +7,8 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
+
+	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
 type recycledItem struct {
@@ -68,7 +69,7 @@ func (c *Client) VerifyRecycledDirectory(ctx context.Context, p, id string) erro
 	if id == "" || p == "" || ValidatePath(p) != nil {
 		return ErrProtocol
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, defaults.RecycleLookupTimeout)
 	defer cancel()
 	var marker pageMarker
 	seen := map[pageMarker]bool{}

@@ -24,6 +24,19 @@ func (s *Store) BeginPurge(ctx context.Context, scope, target string) (*Record, 
 	return s.beginRemote(ctx, &Record{Scope: scope, Kind: "purge", Path: target})
 }
 
+// Streaming uploads keep an intent and final digest, never a local payload.
+func (r *Record) Streaming() bool {
+	return r.Kind == "simple" || r.Kind == "multipart"
+}
+
+func (s *Store) BeginStream(ctx context.Context, scope, target, mode string, size int64) (*Record, error) {
+	r := &Record{Scope: scope, Kind: mode, Path: target, Size: size}
+	if !r.Streaming() || size <= 0 {
+		return nil, errors.New("streaming requires an explicit mode and known positive length")
+	}
+	return s.beginRemote(ctx, r)
+}
+
 // beginRemote publishes an intent before the only permitted submission. No
 // spool is created. A crash after this point must never trigger blind replay.
 func (s *Store) beginRemote(ctx context.Context, r *Record) (*Record, error) {
@@ -48,6 +61,9 @@ func (s *Store) beginRemote(ctx context.Context, r *Record) (*Record, error) {
 	}
 	r.ID, r.WriteRoot = hex.EncodeToString(id[:]), s.WriteRoot
 	r.State, r.SpoolReleased = "RemoteSent", true
+	if r.Streaming() {
+		r.State = "InitSent"
+	}
 	if err := s.Save(r); err != nil {
 		return nil, err
 	}

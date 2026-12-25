@@ -41,9 +41,9 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=12m -v \
-            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges)$' \
+            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
             ./backend/sjtu/test ./cmd/tboxrclone 2>&1 | tee test-results/contract.log
-          for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDeleteNeverPurges; do
+          for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDeleteNeverPurges TestWebDAVStreamUpload TestWebDAVInterruptedStream; do
             grep -F -- "--- PASS: $test_name (" test-results/contract.log
           done
           for capability in FsCopy FsPurge FsPurgeRoot ObjectAbout ObjectMimeType; do

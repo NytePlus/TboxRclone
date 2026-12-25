@@ -305,12 +305,20 @@ func uploadAndCommit(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	if verifyErr = verified.Close(); verifyErr != nil {
 		return verifyErr
 	}
-	r.State = "CommitSent"
-	if err = s.Save(r); err != nil {
+	return confirm(ctx, s, c, r)
+}
+
+// confirm is common to spooled and streamed uploads. The durable record,
+// including the digest of the entire source, must precede publication.
+func confirm(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := setState(s, r, "CommitSent"); err != nil {
 		return err
 	}
 	var confirmed smh.Item
-	err = c.JSON(ctx, "POST", "file", r.ConfirmKey, url.Values{"confirm": {"1"}, "conflict_resolution_strategy": {strategy(r)}}, struct{}{}, &confirmed)
+	err := c.JSON(ctx, "POST", "file", r.ConfirmKey, url.Values{"confirm": {"1"}, "conflict_resolution_strategy": {strategy(r)}}, struct{}{}, &confirmed)
 	if err != nil {
 		// A received 409 is an explicit refusal to publish the duplicate. The
 		// confirmation result is only ambiguous when its response is lost or

@@ -8,6 +8,7 @@ import "time"
 const (
 	Endpoint                       = "https://pan.sjtu.edu.cn"
 	OrganizationID                 = "1"
+	UploadMode                     = "durable"
 	MaxUploadBytes           int64 = 8 << 30
 	MaxSpoolBytes            int64 = 16 << 30
 	ReadChunkSize            int64 = 16 << 20
@@ -16,6 +17,8 @@ const (
 	VerifyWorkers                  = 4
 	MaxVerifyWorkers               = 8
 	MaxVerifyBufferBytes     int64 = 64 << 20
+	MaxStreamBufferBytes     int64 = 64 << 20
+	SimpleUploadThreshold    int64 = 1 << 20
 	MultipartPartSize        int64 = 4 << 20
 	MultipartWorkers               = 4
 	MultipartBatchSize             = 50
@@ -36,7 +39,10 @@ const (
 )
 
 const (
-	RequestTimeout     = 2 * time.Minute
-	ReadRetryDelay     = 200 * time.Millisecond
-	TransferRetryDelay = time.Second
+	RequestTimeout       = 2 * time.Minute
+	StreamAbortTimeout   = 5 * time.Second
+	TaskWaitTimeout      = 30 * time.Second
+	RecycleLookupTimeout = 30 * time.Second
+	ReadRetryDelay       = 200 * time.Millisecond
+	TransferRetryDelay   = time.Second
 )

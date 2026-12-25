@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
 // Submission represents either a synchronous result or a task that must be
@@ -107,7 +109,7 @@ func (c *Client) task(ctx context.Context, id Identifier) (Result, bool, error) 
 // WaitTask performs only bounded, cancelable GETs. An interrupted wait can be
 // continued by the recovery tool using the ID in the durable operation record.
 func (c *Client) WaitTask(ctx context.Context, id Identifier) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, defaults.TaskWaitTimeout)
 	defer cancel()
 	for delay := 100 * time.Millisecond; ; delay = min(2*time.Second, delay*2) {
 		result, pending, err := c.task(ctx, id)

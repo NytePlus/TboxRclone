@@ -105,6 +105,8 @@ func run() error {
 			}
 			if r.Kind == "dirmove" {
 				fmt.Printf("%s %s; complete directory content tar backup retained\n", r.ID, r.State)
+			} else if r.Streaming() {
+				fmt.Printf("%s %s, streamed upload without local file data\n", r.ID, r.State)
 			} else if r.Kind == "copy" {
 				fmt.Printf("%s %s, server-side copy receipt retained without local file data\n", r.ID, r.State)
 			} else if r.Kind == "delete" || r.Kind == "rmdir" || r.Kind == "purge" {

@@ -41,7 +41,7 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=12m -v \
-            -skip '^Test(Live.*|BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges)$' \
+            -skip '^Test(Live.*|BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
             ./... 2>&1 | tee test-results/unit.log
           grep -q '^--- PASS: Test' test-results/unit.log
       - name: Static analysis

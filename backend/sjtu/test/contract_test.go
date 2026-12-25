@@ -35,6 +35,7 @@ type contractUpload struct {
 	path, strategy, id string
 	parts              map[int][]byte
 	confirmed          bool
+	simple             bool
 }
 
 type contractSMH struct {
@@ -160,6 +161,8 @@ func (s *contractSMH) handleAPI(w http.ResponseWriter, r *http.Request, kind, p 
 		s.uploadState(w, p)
 	case r.Method == http.MethodGet:
 		s.getFile(w, r, p)
+	case r.Method == http.MethodPut && q.Has("filesize"):
+		s.beginUpload(w, r, p)
 	case r.Method == http.MethodPut:
 		s.move(w, r, p, false)
 	case r.Method == http.MethodDelete && q.Has("upload"):
@@ -241,6 +244,14 @@ func (s *contractSMH) beginUpload(w http.ResponseWriter, r *http.Request, p stri
 	id := fmt.Sprintf("upload-%d", s.serial.Add(1))
 	u := &contractUpload{path: p, strategy: strategy, id: id, parts: map[int][]byte{}}
 	s.uploads[id] = u
+	if r.Method == http.MethodPut {
+		u.simple = true
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"domain": s.server.URL, "path": "/data/" + id, "confirmKey": id,
+			"headers": map[string]string{"x-local-contract": "1"},
+		})
+		return
+	}
 	s.writeUpload(w, u, requestedParts(r))
 }
 
@@ -283,6 +294,9 @@ func (s *contractSMH) putPart(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.uploads[id]
+	if u != nil && u.simple && r.URL.RawQuery == "" {
+		number = 1
+	}
 	if u == nil || number < 1 || r.Header.Get("x-local-contract") != "1" {
 		http.Error(w, "unknown upload", http.StatusNotFound)
 		return
@@ -328,7 +342,11 @@ func (s *contractSMH) uploadState(w http.ResponseWriter, id string) {
 	for number, data := range u.parts {
 		parts = append(parts, map[string]any{"PartNumber": number, "Size": len(data), "ETag": fmt.Sprintf("\"part-%d\"", number)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"confirmed": u.confirmed, "uploadId": u.id, "parts": parts, "path": strings.Split(u.path, "/")})
+	uploadID := u.id
+	if u.simple {
+		uploadID = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"confirmed": u.confirmed, "uploadId": uploadID, "parts": parts, "path": strings.Split(u.path, "/")})
 }
 
 func (s *contractSMH) getFile(w http.ResponseWriter, r *http.Request, p string) {
