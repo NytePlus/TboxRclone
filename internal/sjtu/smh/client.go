@@ -76,16 +76,30 @@ func (n *Int64) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// MediaType is optional metadata. A malformed hint must not hide an entire
+// listing or prevent opening a file whose other metadata is valid.
+type MediaType string
+
+func (m *MediaType) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		s = ""
+	}
+	*m = MediaType(s)
+	return nil
+}
+
 // Item is a file or directory; ETag is an opaque validator, not an MD5 hash.
 type Item struct {
-	Name     string    `json:"name"`
-	Path     []string  `json:"path"`
-	Type     string    `json:"type"`
-	Size     Int64     `json:"size"`
-	ETag     string    `json:"eTag"`
-	CAS      string    `json:"contentCas"`
-	Inode    string    `json:"inode"`
-	Modified time.Time `json:"modificationTime"`
+	Name        string    `json:"name"`
+	Path        []string  `json:"path"`
+	Type        string    `json:"type"`
+	ContentType MediaType `json:"contentType,omitempty"`
+	Size        Int64     `json:"size"`
+	ETag        string    `json:"eTag"`
+	CAS         string    `json:"contentCas"`
+	Inode       string    `json:"inode"`
+	Modified    time.Time `json:"modificationTime"`
 }
 
 // Upload contains short-lived data-plane credentials; never persist or log it.

@@ -23,11 +23,12 @@ import (
 )
 
 type contractNode struct {
-	path     string
-	dir      bool
-	data     []byte
-	etag     string
-	modified time.Time
+	path        string
+	contentType string
+	dir         bool
+	data        []byte
+	etag        string
+	modified    time.Time
 }
 
 type contractUpload struct {
@@ -85,7 +86,7 @@ func (s *contractSMH) item(n *contractNode) map[string]any {
 	return map[string]any{
 		"name": name, "path": strings.Split(n.path, "/"), "type": typ,
 		"size": len(n.data), "eTag": n.etag, "inode": "local-" + key(n.path),
-		"modificationTime": n.modified,
+		"modificationTime": n.modified, "contentType": n.contentType,
 	}
 }
 

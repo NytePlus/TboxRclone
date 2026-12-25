@@ -172,7 +172,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	// VFS cache hold both Case.bin and case.bin even though the second upload
 	// replaces the first cloud object. That hides the collision from clients
 	// such as Finder and leaves a stale entry in the mounted directory.
-	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, MoveOverwrites: opt.LabMove, NoDirMoveFallback: true}).Fill(ctx, f)
+	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, ReadMimeType: true, MoveOverwrites: opt.LabMove, NoDirMoveFallback: true}).Fill(ctx, f)
 	if !opt.LabMove {
 		f.FeatureSet.Move = nil
 	}

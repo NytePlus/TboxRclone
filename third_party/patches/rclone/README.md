@@ -61,6 +61,8 @@ COPY/MOVE 的同路径、祖先/后代、BaseURL 和 Destination 语义由固定
 
 ## GET/HEAD 元数据错误
 
+补丁 0001 也将支持 `ReadMimeType` 的后端对象类型传给 `http.ServeContent`。此前 `x/net/webdav` 仅在 PROPFIND 中读取对象的 MIME 类型，GET 和 HEAD 会按扩展名推测，无扩展名时还会读取文件开头。对应回归在 `backend/sjtu/test` 的 `TestWebDAVMetadataMimeType`，使用本机 HTTP 服务检查响应头和实际下载次数。
+
 补丁0001保留 GET/HEAD 打开失败的具体语义：真正不存在仍为404，权限错误为403，其他不透明元数据错误为500，不再把所有失败报成文件不存在。只在错误响应写出头部前映射状态和通用错误正文，不缓存成功下载流、不输出后端错误详情。真实目录403故障返回403，清除后重新读取的完整SHA-256正确；上游GET/HEAD三类回归、完整WebDAV race/vet通过。故障发生在下载头部已经写出之后时仍只能中断流，不能把已发送的200改为403；此边界另有截断检测证据。
 
 ## 首次读取失败的响应头

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path"
@@ -33,6 +34,25 @@ func (o *Object) ModTime(context.Context) time.Time               { return o.Ite
 func (o *Object) Storable() bool                                  { return true }
 func (o *Object) Hash(context.Context, hash.Type) (string, error) { return "", hash.ErrUnsupported }
 func (o *Object) SetModTime(context.Context, time.Time) error     { return fs.ErrorCantSetModTime }
+
+// MimeType uses only metadata captured by List, NewObject or Update. A generic
+// binary value provides no useful hint, so let rclone consult the filename.
+func (o *Object) MimeType(context.Context) string {
+	if o == nil {
+		return ""
+	}
+	raw := string(o.Item.ContentType)
+	if raw != "" && !strings.ContainsAny(raw, "\r\n\x00") {
+		media, params, err := mime.ParseMediaType(raw)
+		major, minor, ok := strings.Cut(media, "/")
+		if err == nil && ok && major != "" && minor != "" && !strings.Contains(media, "*") && media != "application/octet-stream" {
+			if formatted := mime.FormatMediaType(media, params); formatted != "" {
+				return formatted
+			}
+		}
+	}
+	return fs.MimeTypeFromName(o.Remote())
+}
 
 // Open rejects unsupported mandatory options and invalid or unbound ranges.
 func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadCloser, error) {
@@ -249,6 +269,7 @@ func (r *timedUploadInput) Read(p []byte) (int, error) {
 
 var _ fs.Fs = (*Fs)(nil)
 var _ fs.Object = (*Object)(nil)
+var _ fs.MimeTyper = (*Object)(nil)
 var _ fs.PutStreamer = (*Fs)(nil)
 
 type httpStatusError struct {
