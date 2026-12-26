@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,5 +69,32 @@ func TestExplicitStrictMode(t *testing.T) {
 	f, err := NewFs(t.Context(), "strict", "", configmap.Simple{"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"), "state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"), "verify_mode": "strict"})
 	if err != nil || f.(*Fs).Opt.VerifyMode != "strict" {
 		t.Fatal(err)
+	}
+}
+
+func TestUnsafeCapabilitySettingsRejected(t *testing.T) {
+	for _, settings := range []configmap.Simple{
+		{"lab_purge": "true", "lab_writes": "true", "lab_delete": "false"},
+		{"lab_purge": "true", "lab_writes": "false", "lab_delete": "true"},
+		{"upload_mode": "automatic"},
+	} {
+		_, err := NewFs(t.Context(), "invalid", "", settings)
+		if err == nil || !strings.Contains(err.Error(), "lab_purge") && !strings.Contains(err.Error(), "upload_mode") {
+			t.Fatal("invalid options were not rejected early", err)
+		}
+	}
+}
+
+func TestFeaturesDeclareCloudNameCaseInsensitivity(t *testing.T) {
+	dir := leasefixture.TempDir(t)
+	f, err := NewFs(t.Context(), "features", "", configmap.Simple{
+		"library_id": "library", "space_id": "space", "token_file": filepath.Join(dir, "token"),
+		"state_dir": filepath.Join(dir, "state"), "ownership_dir": filepath.Join(dir, "owners"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Features().CaseInsensitive {
+		t.Fatal("SMH name matching must be advertised as case-insensitive")
 	}
 }

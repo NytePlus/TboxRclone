@@ -1,16 +1,32 @@
 # rclone 后端与 WebDAV 回归
 
-常规门禁只使用回环 SMH 模拟服务。`TestBackendContract` 调用上游 `fstests.Run`，会创建、修改和删除模拟对象。不要给常规门禁配置真实远端。
+## 测试放在哪里
+
+| 位置 | 测试范围 |
+|---|---|
+| [SJTU 后端](../../backend/sjtu) | 单元测试与业务文件放在一起，验证配置、路径编码、写入边界、版本检查、上传策略、并发控制、会话释放、容量和错误映射。 |
+| [内部子包](../../internal/sjtu) | 各子包就近测试 HTTP 协议、日志持久化、分片传输和空间所有权等能力。 |
+| [集成测试](../../backend/sjtu/integration) | 通过公开接口验证上传、移动、删除、故障恢复、rclone 文件系统契约和 WebDAV 请求。 |
+
+## 运行离线测试
+
+常规集成测试通过本机回环地址访问模拟云盘。`TestBackendContract` 调用上游 `fstests.Run`，会创建、修改和删除模拟对象。不要给常规门禁配置真实远端。
 
 ```sh
-docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu/test -run '^TestBackendContract$' -v
-docker compose run --rm go-tests setpriv --bounding-set=-dac_override,-dac_read_search go test -race -count=1 -timeout=12m ./...
+# 检查后端及其内部子包
+docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu ./internal/sjtu/...
+# 运行全部离线集成测试
+docker compose run --rm go-tests go test -race -count=1 -skip '^TestLive' ./backend/sjtu/integration
+# 仅运行 rclone 文件系统契约测试
+docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu/integration -run '^TestBackendContract$' -v
+# 全仓库离线测试和静态分析
+docker compose run --rm go-tests setpriv --bounding-set=-dac_override,-dac_read_search go test -race -count=1 -timeout=12m -skip '^TestLive' ./...
 docker compose run --rm go-tests go vet ./...
 ```
 
 容器以 root 运行时去掉绕过权限检查的能力，才能验证不可读文件等失败行为。
 
-默认测试不使用真实空间。GitHub 的集成测试逐项要求 `FsCopy`、`FsPurge`、`FsPurgeRoot`、`ObjectAbout` 和 `ObjectMimeType` 通过，还运行命令行、WebDAV 请求头、非空目录删除、流式上传与中断重传测试。单元测试包含协议拒绝、响应丢失、错误任务、异步轮询中断、输入错误、同大小内容损坏和配置边界。桌面挂载验收和真实云端写入留在单独的验证范围内。
+默认测试不使用真实空间。GitHub 的集成测试逐项要求 `FsCopy`、`FsPurge`、`FsPurgeRoot`、`ObjectAbout` 和 `ObjectMimeType` 通过，还运行命令行、WebDAV 请求头、非空目录删除、流式上传与中断重传测试。跨模块的故障注入测试随集成测试运行。真实云盘用例统一以 `TestLive` 开头，常规门禁跳过这些用例。桌面挂载验收和真实云端写入留在单独的验证范围内。
 
 ## 离线单元测试
 
@@ -31,7 +47,7 @@ docker compose run --rm go-tests go vet ./...
 本地回归可用下列命令单独运行，不需要云盘凭据。`TestWebDAVNativeResponseLoss` 在本地 SMH 执行操作后丢弃响应，检查 WebDAV 报错且没有重发。`TestNativeTaskProcessDeath` 在轮询异步删除时终止子进程，用原状态目录重启，检查同名新文件受到保护、只按已持久化的任务 ID 获取原任务结果。`TestWebDAVDirectoryDelete` 和 `TestWebDAVDirectoryDeleteRetry` 验证逐项回收、部分失败和手动重试。`TestLegacyNativeRecovery` 验证旧记录只通过 GET 核对云端。这些测试不能证明真实云端的原子性。
 
 ```sh
-docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu/test \
+docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu/integration \
   -run '^Test(Native|WebDAVNative|WebDAVDirectoryDelete|LegacyNative)'
 ```
 

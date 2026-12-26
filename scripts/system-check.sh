@@ -25,8 +25,8 @@ run_check layout python3 scripts/quality/check_source_layout.py
 run_check rclone-regressions compose run --rm go-tests go test -race -count=1 -timeout=12m \
   -run '^Test(CopyDirectoryBoundaries|CopyPreDeletesTarget|CopySourceFailure|DeferredRead|MovePreDeletesDestination|MoveOverwritePreDeletesTarget|NativeDirectoryMove|PropfindBounded|Put|ReadMetadata|ReadOpen|StreamingPut|WebDAV)' \
   github.com/rclone/rclone/cmd/serve/webdav github.com/rclone/rclone/fs/operations github.com/rclone/rclone/vfs
-run_check rclone-backend-contract compose run --rm go-tests go test ./backend/sjtu/test -run '^TestBackendContract$' -count=1
-run_check race compose run --rm go-tests go test -race ./...
+run_check rclone-backend-contract compose run --rm go-tests go test ./backend/sjtu/integration -run '^TestBackendContract$' -count=1
+run_check race compose run --rm go-tests setpriv --bounding-set=-dac_override,-dac_read_search go test -race -skip '^TestLive' ./...
 run_check vet compose run --rm go-tests go vet ./...
 run_check evidence compose run --rm go-tests go run ./cmd/verify --output "$relative/acceptance"
 printf 'Finder operations were not rerun. A nonzero evidence gate means full acceptance remains incomplete.\n'

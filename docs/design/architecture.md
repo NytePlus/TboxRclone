@@ -4,24 +4,29 @@
 
 ```text
 Finder → macOS webdavfs → rclone serve webdav → VFS ─┐
-                                                     ├→ backend/sjtu → internal/sjtu → smh → 交大云盘
-                          tboxrclone 命令行 → operations ─┘
+                                                    ├→ backend/sjtu → smh → 交大云盘
+                       tboxrclone 命令行 → operations ─┘
 ```
 
 ## 代码分工
 
-| 组件 | 回答的问题 | 具体职责 |
-|---|---|---|
-| rclone | 用户想执行什么文件操作？ | 处理命令行、WebDAV 和 VFS 请求，调用文件系统接口 |
-| [`backend/sjtu`](../../backend/sjtu) | 如何将 rclone 的文件操作转换成交大云盘操作？ | 注册后端，转换配置、路径、Range 和长度提示，返回 rclone 对象、错误和重试标记 |
-| [`internal/sjtu`](../../internal/sjtu) | 如何可靠、高效地完成这项云盘操作？ | `Drive` 选择上传方式，核对文件版本，管理路径占用、并发额度和写入范围，协调操作日志、传输和恢复 |
-| [`internal/sjtu/smh`](../../internal/sjtu/smh) | 具体应该向交大云盘发送什么 HTTP 请求？ | 构造并发送请求，处理令牌、签名、分页和异步任务，校验响应格式、范围及 ETag |
+| 组件 | 职责 |
+|---|---|
+| rclone | 处理命令行、WebDAV 和 VFS 请求，调用文件系统接口 |
+| [SJTU 后端](../../backend/sjtu) | `Fs` 和 `Object` 直接实现文件操作，转换路径和配置，检查权限与版本，选择传输方式，返回 rclone 对象、错误和重试标记 |
+| [SMH 客户端](../../internal/sjtu/smh) | 构造 HTTP 请求，处理令牌、签名、分页和异步任务，校验响应格式、范围及 ETag |
 
-这四项职责在同一进程内完成。适配器向 `Drive` 传入已经编码的完整云盘路径。不同 rclone 远端配置即使指向不同子目录，只要属于同一云空间，就共享进程内的路径占用和并发额度。
+`internal/sjtu/` 只包含独立子包。后端按需调用 [journal](../../internal/sjtu/journal) 保存操作状态、[transfer](../../internal/sjtu/transfer) 传输文件、[recovery](../../internal/sjtu/recovery) 核对云端结果。[ownership](../../internal/sjtu/ownership) 管理进程对云空间和状态目录的占用，[cloudpath](../../internal/sjtu/cloudpath) 提供路径校验与比较，[defaults](../../internal/sjtu/defaults) 集中定义默认值和限制。[treebackup](../../internal/sjtu/treebackup) 用于旧日志和独立验收。
 
-- **上传**由 [`Object.Update`](../../backend/sjtu/object.go) 解析长度提示，交给 [`Drive.Upload`](../../internal/sjtu/upload.go) 选择流式或持久化路径。后者在读取正文前取得写入权限和路径占用，调用 `journal` 与 `transfer`，最后返回云端元数据。
-- **移动和复制**由 [`operations.go`](../../backend/sjtu/operations.go) 转换源和目标。操作层同时占用两个路径，按操作类别[核对版本](../../internal/sjtu/version.go)，再调用 SMH 原生接口。适配器决定返回哪种 rclone 错误，以免失败后意外回退。
-- **删除**由 [`Drive.Remove` 和 `Drive.Rmdir`](../../internal/sjtu/delete.go) 逐项保存删除意图和回执。原生 `Drive.Purge` 适用独立的递归回收策略。详见 [操作日志的范围](product-boundaries.md#操作日志的范围)。
+## 从文件操作找到实现
+
+- **读取**由 [List 和 NewObject](../../backend/sjtu/read.go) 查询元数据。[Object.Open](../../backend/sjtu/object.go) 解析范围，读取期间保留路径占用，关闭时释放。
+- **创建目录**由 [Fs.Mkdir](../../backend/sjtu/mkdir.go) 将相对路径转换成完整云盘路径。上传、复制和移动准备父目录时直接使用已编码的路径，避免重复拼接远端根目录。
+- **上传**由 [Object.Update](../../backend/sjtu/object.go) 解析长度提示，[上传逻辑](../../backend/sjtu/upload.go) 在读取正文前检查写入范围、取得路径占用和并发额度，再选择[流式上传](../../backend/sjtu/stream.go)或持久化上传。
+- **复制和移动**由 [Fs.Copy](../../backend/sjtu/copy.go)、[Fs.Move 和 Fs.DirMove](../../backend/sjtu/move.go) 处理。后端同时占用源和目标路径，按操作类别[核对版本](../../backend/sjtu/version.go)，再调用 SMH 原生接口。后端通过 rclone 错误类型控制失败后的回退。
+- **删除**由 [Object.Remove 和 Fs.Rmdir](../../backend/sjtu/delete.go) 逐项保存删除意图和回执。原生 `Fs.Purge` 适用独立的递归回收策略。详见[操作日志的范围](product-boundaries.md#操作日志的范围)。
+
+同一进程内，指向同一云空间的不同远端配置共享[路径占用和并发额度](../../backend/sjtu/access.go)。[写操作会话](../../backend/sjtu/mutation.go) 管理日志句柄和额度释放，[写入边界](../../backend/sjtu/write_root.go) 限制可修改的目录范围。
 
 ## 后端必要接口映射
 

@@ -120,7 +120,7 @@ docker compose run --rm \
   -e TBOX_USER_TOKEN_FILE=/secrets/user-token \
   -e TBOX_STATE_DIR=/state/sjtu -e TBOX_OWNERSHIP_DIR=/state/owners \
   -e TBOX_MOVE_FAULT_REPORT=/state/move-response-loss.json \
-  go-tests go test -race ./backend/sjtu/test -run '^TestLiveMoveResponseLoss$' -count=1 -v
+  go-tests go test -race ./backend/sjtu/integration -run '^TestLiveMoveResponseLoss$' -count=1 -v
 ```
 
 该测试覆盖目标为空或已有文件时的响应丢失，以及丢响应同时取消的情形。先独立确认源 404 和目标内容完整，再丢弃被代理暂停的响应。后端必须返回结果未知的错误，代理只观察到一次移动请求。随后重新从云端读取目标内容。隔离夹具只能有准备阶段的上传记录，不能有移动记录。

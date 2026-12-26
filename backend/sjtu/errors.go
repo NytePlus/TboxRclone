@@ -3,47 +3,27 @@ package sjtu
 import (
 	"errors"
 	"net/http"
+	"syscall"
 
-	drive "github.com/nyte/TboxRclone/internal/sjtu"
+	"github.com/nyte/TboxRclone/internal/sjtu/journal"
+	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/fserrors"
 )
 
-// A bare sentinel can trigger a fallback in rclone. Preserve it only for a
-// bare cause. Wrapped errors retain their operation details and retry flags.
-var sentinels = []struct{ cloud, rclone error }{
-	{drive.ErrObjectNotFound, fs.ErrorObjectNotFound},
-	{drive.ErrDirNotFound, fs.ErrorDirNotFound},
-	{drive.ErrIsDir, fs.ErrorIsDir},
-	{drive.ErrIsFile, fs.ErrorIsFile},
-	{drive.ErrNotAFile, fs.ErrorNotAFile},
-	{drive.ErrDirectoryNotEmpty, fs.ErrorDirectoryNotEmpty},
-	{drive.ErrDirExists, fs.ErrorDirExists},
-	{drive.ErrPermissionDenied, fs.ErrorPermissionDenied},
-	{drive.ErrCantMove, fs.ErrorCantMove},
-}
-
-func backendError(err error) error {
-	if err == nil {
-		return nil
+// Only translate lookup failures. A 404 after a write can be an unknown outcome.
+func mapped(err, missing error) error {
+	if smh.IsStatus(err, 404) {
+		return missing
 	}
-	for _, pair := range sentinels {
-		if err == pair.cloud {
-			return pair.rclone
-		}
-		if errors.Is(err, pair.cloud) {
-			err = errors.Join(pair.rclone, err)
-			break
-		}
-	}
-	var stop *drive.StopRetry
-	if errors.As(err, &stop) {
-		if stop.Mutation {
-			return noMutationRetry(err)
-		}
-		return fserrors.NoRetryError(err)
+	if smh.IsStatus(err, 401) || smh.IsStatus(err, 403) {
+		return errors.Join(fs.ErrorPermissionDenied, err)
 	}
 	return err
+}
+
+func outOfSpace(err error) bool {
+	return errors.Is(err, journal.ErrQuota) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT)
 }
 
 func uploadError(err error) error {
@@ -52,17 +32,17 @@ func uploadError(err error) error {
 	}
 	status := 0
 	switch {
-	case errors.Is(err, drive.ErrPending):
+	case errors.Is(err, journal.ErrPending):
 		status = http.StatusLocked
-	case errors.Is(err, drive.ErrUploadTooLarge):
+	case errors.Is(err, journal.ErrUploadTooLarge):
 		status = http.StatusRequestEntityTooLarge
-	case drive.OutOfSpace(err):
+	case outOfSpace(err):
 		status = http.StatusInsufficientStorage
 	}
 	if status != 0 {
-		return httpStatusError{status: status, err: backendError(err)}
+		return httpStatusError{status: status, err: err}
 	}
-	return backendError(err)
+	return err
 }
 
 func noMutationRetry(err error) error {

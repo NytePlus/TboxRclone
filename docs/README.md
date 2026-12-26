@@ -15,7 +15,7 @@
 | 要了解的问题 | 文档 |
 |---|---|
 | 云盘、客户端和用户各自负责什么 | [产品边界](design/product-boundaries.md) |
-| rclone、适配器、操作层和 HTTP 客户端如何分工 | [架构与复用](design/architecture.md) |
+| rclone、SJTU 后端和 HTTP 客户端如何分工 | [架构与复用](design/architecture.md) |
 | 如何处理并发冲突、暂存、断点续传和结果未知 | [可靠性设计](design/reliability.md) |
 | 交大云盘有哪些接口，哪些请求能重试 | [交大云盘接口](design/api.md) |
 | 定制 rclone 改动、回归测试与上游合并请求 | [rclone 定制分支](design/rclone-fork.md) |

@@ -46,8 +46,8 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=12m -v \
-            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDirectoryDelete|WebDAVCrossTypeOverwrite|WebDAVDirectoryOverwrite|WebDAVStreamUpload|WebDAVInterruptedStream|WebDAVCloudUnauthorized)$' \
-            ./backend/sjtu/test ./cmd/tboxrclone 2>&1 | tee test-results/contract.log
+            -skip '^TestLive' ./backend/sjtu/integration 2>&1 | tee test-results/contract.log
+          go test -race -count=1 -timeout=12m -v -run '^TestAboutCLI$' ./cmd/tboxrclone 2>&1 | tee -a test-results/contract.log
           for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDirectoryDelete TestWebDAVCrossTypeOverwrite TestWebDAVDirectoryOverwrite TestWebDAVStreamUpload TestWebDAVInterruptedStream TestWebDAVCloudUnauthorized; do
             grep -F -- "--- PASS: $test_name (" test-results/contract.log
           done

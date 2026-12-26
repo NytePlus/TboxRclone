@@ -65,8 +65,7 @@ func (o *Object) Open(ctx context.Context, options ...fs.OpenOption) (io.ReadClo
 		return nil, e
 	}
 
-	r, err := o.Backend.drive().Open(ctx, p, o.Item, start, length)
-	return r, backendError(err)
+	return o.Backend.openRange(ctx, p, o.Item, start, length)
 }
 
 type uploadSizeKey struct {
@@ -83,7 +82,7 @@ func (f *Fs) WithUploadSizeHint(ctx context.Context, remote string, size int64) 
 	return context.WithValue(ctx, uploadSizeKey{f, remote}, size)
 }
 
-// Update resolves the rclone size hint before handing the stream to the drive.
+// Update resolves the rclone size hint before selecting an upload mode.
 func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) error {
 	f := o.Backend
 	p, err := f.FullPath(o.RemotePath)
@@ -97,9 +96,7 @@ func (o *Object) Update(ctx context.Context, in io.Reader, src fs.ObjectInfo, op
 		}
 	}
 
-	d := f.drive()
-	d.Logf = func(format string, args ...any) { fs.Infof(o, format, args...) }
-	item, err := d.Upload(ctx, p, in, size)
+	item, err := o.upload(ctx, p, in, size)
 	if err != nil {
 		return uploadError(err)
 	}

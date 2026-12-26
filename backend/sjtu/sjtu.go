@@ -4,13 +4,10 @@ package sjtu
 import (
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"path"
 	"strings"
 	"time"
 
-	drive "github.com/nyte/TboxRclone/internal/sjtu"
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
@@ -122,26 +119,24 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	if err := configstruct.Set(m, &opt); err != nil {
 		return nil, err
 	}
-	if err := opt.policy().Validate(); err != nil {
+	if err := opt.validate(); err != nil {
 		return nil, err
 	}
 	root = strings.Trim(root, "/")
 	if err := validateStandardPath(root, opt.Enc); err != nil {
 		return nil, err
 	}
-	c, err := opt.connection().Connect()
+	c, err := opt.connect()
 	if err != nil {
 		return nil, err
 	}
-	if opt.StateDir, err = drive.StatePath(opt.StateDir, c.Scope()); err != nil {
+	if opt.StateDir, err = statePath(opt.StateDir, c.Scope()); err != nil {
 		return nil, err
 	}
 	f := &Fs{BackendName: name, BackendRoot: root, Opt: opt, Client: c}
-	d := f.drive()
-	if err = d.Bind(opt.OwnershipDir); err != nil {
+	if err = f.bind(); err != nil {
 		return nil, err
 	}
-	f.WriteBoundary = d.WriteBoundary
 	// SMH resolves names case-insensitively. Advertising the opposite lets the
 	// VFS cache hold both Case.bin and case.bin even though the second upload
 	// replaces the first cloud object. That hides the collision from clients
@@ -159,7 +154,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	if !opt.LabWrites || !opt.LabDelete {
 		f.FeatureSet.Purge = nil
 	}
-	isFile, err := d.RootIsFile(ctx)
+	isFile, err := f.rootIsFile(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -209,53 +204,11 @@ func (f *Fs) FullPath(p string) (string, error) {
 	return f.Opt.Enc.FromStandardPath(joined), nil
 }
 
-// List returns all immediate children or an explicit pagination error.
-func (f *Fs) List(ctx context.Context, dir string) (fs.DirEntries, error) {
-	p, e := f.FullPath(dir)
-	if e != nil {
-		return nil, e
+func (f *Fs) paths(src *Fs, from, to string) (string, string, error) {
+	source, err := src.FullPath(from)
+	if err != nil {
+		return "", "", err
 	}
-	items, e := f.drive().List(ctx, p)
-	if e != nil {
-		return nil, backendError(e)
-	}
-	out := make(fs.DirEntries, 0, len(items))
-	for _, i := range items {
-		remote := path.Join(dir, f.Opt.Enc.ToStandardName(i.Name))
-		if i.Type == "dir" {
-			out = append(out, fs.NewDir(remote, i.Modified).SetID(i.Inode))
-		} else if i.IsFile() {
-			out = append(out, &Object{f, remote, i})
-		} else {
-			return nil, fmt.Errorf("unsupported entry type %q", i.Type)
-		}
-	}
-	return out, nil
-}
-
-// NewObject captures the current content validator.
-func (f *Fs) NewObject(ctx context.Context, remote string) (fs.Object, error) {
-	p, e := f.FullPath(remote)
-	if e != nil {
-		return nil, e
-	}
-	i, e := f.drive().File(ctx, p)
-	if e != nil {
-		return nil, backendError(e)
-	}
-	return &Object{f, remote, i}, nil
-}
-
-// Put creates an object or updates an existing one using the configured policy.
-func (f *Fs) Put(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
-	o := &Object{Backend: f, RemotePath: src.Remote()}
-	if e := o.Update(ctx, in, src, options...); e != nil {
-		return nil, e
-	}
-	return o, nil
-}
-
-// PutStream also accepts unknown lengths and WebDAV size hints.
-func (f *Fs) PutStream(ctx context.Context, in io.Reader, src fs.ObjectInfo, options ...fs.OpenOption) (fs.Object, error) {
-	return f.Put(ctx, in, src, options...)
+	target, err := f.FullPath(to)
+	return source, target, err
 }
