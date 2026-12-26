@@ -10,9 +10,9 @@
 |---|---:|---|
 | `endpoint` | `https://pan.sjtu.edu.cn` | 必须是无用户信息、查询和片段的 HTTPS origin |
 | `organization_id` | `1` | UserToken 换取 AccessToken 时使用 |
-| `max_upload` | `8G` | 所有上传模式的单文件上限，也限制目录移动备份。配置最大 1 TiB |
+| `max_upload` | `8G` | 所有上传模式的单文件上限。原生移动和改名不占上传额度。配置最大 1 TiB |
 | `upload_mode` | `durable` | `durable` 保留完整本地内容。`simple` 直传 1 字节至 1 MiB 的新文件。`multipart` 对已知正长度的新文件使用有界分片。其他输入保留持久化路径 |
-| `lab_purge` | `false` | 实验性整目录回收。需先确认服务端保留策略并启用 `lab_writes`、`lab_delete`。不改变普通 Rmdir 与 WebDAV 判空语义 |
+| `lab_purge` | `false` | 实验性整目录回收。需先确认服务端保留策略并启用 `lab_writes`、`lab_delete`。仅控制原生 purge。WebDAV DELETE 及 COPY/MOVE 覆盖都可能递归删除，关闭 lab_purge 不能阻止。Compose 使用 `TBOX_LAB_PURGE`。普通 Rmdir 只删空目录 |
 | `max_spool` | `16G` | journal 管理的总逻辑 spool 预算，最大 1 PiB |
 | `request_timeout` | `2m` | 每个云端 HTTP 请求独立计时，含读取响应体 |
 | `read_chunk_size` | `16M` | 单次内容读取的最大范围，1–64 MiB。带宽较低时可以调小 |

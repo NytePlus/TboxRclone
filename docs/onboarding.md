@@ -68,7 +68,7 @@ mkdir -p "$(dirname "$RCLONE_CONFIG")"
 
 ```sh
 ./tboxrclone serve webdav sjtu:models --addr 127.0.0.1:8686 \
-  --vfs-cache-mode off --no-recursive-delete --sjtu-lab-writes
+  --vfs-cache-mode off --sjtu-lab-writes
 ```
 
 终端二使用官方 `rclone config` 的独立私有配置。新建 `drive`，类型 webdav，URL 填 `http://127.0.0.1:8686/`，vendor 选 other。按服务设置输入认证信息。再建 `sftp-lab`，选择 sftp，设置实验室主机、用户、已核实的 known_hosts_file 和 SSH 密钥代理。也可用已有的 S3 remote 或指向受控目录的 crypt remote。保护配置文件及密钥，密码混淆不能替代权限控制。

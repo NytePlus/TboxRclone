@@ -31,14 +31,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Keep patch and source bytes intact on Windows
+      - name: Keep source bytes intact on Windows
         if: runner.os == 'Windows'
         run: |
           git config --global core.autocrlf false
           git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
       - name: Prepare pinned modules and tooling
         id: prepare
@@ -47,7 +46,7 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=12m -v \
-            -skip '^Test(Live.*|BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
+            -skip '^Test(Live.*|BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDirectoryDelete|WebDAVCrossTypeOverwrite|WebDAVDirectoryOverwrite|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
             ./... 2>&1 | tee test-results/unit.log
           grep -q '^--- PASS: Test' test-results/unit.log
       - name: Static analysis

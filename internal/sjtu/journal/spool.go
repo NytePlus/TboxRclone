@@ -58,7 +58,7 @@ func (s *Store) StageParts(ctx context.Context, scope, path string, in io.Reader
 	if size <= 0 || p == nil || p.Ready == nil || p.PartSize <= 0 {
 		return nil, errors.New("invalid pipeline size")
 	}
-	return s.prepareWith(ctx, scope, path, in, size, limit, "upload", "", false, DurableFileSpool{pipeline: p})
+	return s.prepareWith(ctx, scope, path, in, size, limit, DurableFileSpool{pipeline: p})
 }
 
 type measuredHash struct {

@@ -1,4 +1,4 @@
-// Package journal preserves complete upload bytes and ambiguous outcomes across crashes.
+// Package journal persists upload and per-item deletion progress.
 package journal
 
 import (
@@ -22,7 +22,7 @@ import (
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
-// Record is the durable upload state; it contains no access token or signed URL.
+// Record is the durable operation state; it contains no access token or signed URL.
 type Record struct {
 	VerifyMode    string          `json:"verify_mode,omitempty"`
 	CRC64         string          `json:"crc64,omitempty"`
@@ -34,10 +34,6 @@ type Record struct {
 	SpoolReleased bool            `json:"spool_released,omitempty"`
 	ID            string          `json:"id"`
 	Kind          string          `json:"kind,omitempty"`
-	SourcePath    string          `json:"source_path,omitempty"`
-	RecycledID    string          `json:"recycled_item_id,omitempty"`
-	TaskID        string          `json:"task_id,omitempty"`
-	SourceCRC64   string          `json:"source_crc64,omitempty"`
 	Scope         string          `json:"scope"`
 	WriteRoot     string          `json:"write_root,omitempty"`
 	Path          string          `json:"path"`
@@ -53,6 +49,12 @@ type Record struct {
 	UploadPath    string          `json:"upload_path,omitempty"`
 	PartSize      int64           `json:"part_size,omitempty"`
 	Parts         []Part          `json:"parts,omitempty"`
+
+	// Deletion receipts and legacy operation metadata.
+	SourcePath  string `json:"source_path,omitempty"`
+	RecycledID  string `json:"recycled_item_id,omitempty"`
+	TaskID      string `json:"task_id,omitempty"`
+	SourceCRC64 string `json:"source_crc64,omitempty"`
 }
 
 // Part records immutable spool identity and acknowledged remote content.
@@ -96,6 +98,16 @@ var ErrUploadTooLarge = errors.New("upload exceeds configured spool limit")
 // It is used under the backend's in-process path ownership; it does not replace
 // service-instance exclusion or authorize a concurrent external writer.
 func CheckPending(dir, scope, p string) error {
+	return checkPending(dir, scope, p, false)
+}
+
+// CheckPendingSubtree is the read-only preflight for native cloud mutations.
+// It also protects pending uploads inside directories without opening a writer.
+func CheckPendingSubtree(dir, scope, p string) error {
+	return checkPending(dir, scope, p, true)
+}
+
+func checkPending(dir, scope, p string, tree bool) error {
 	if !filepath.IsAbs(dir) {
 		return errors.New("state directory must be absolute")
 	}
@@ -109,7 +121,7 @@ func CheckPending(dir, scope, p string) error {
 	if !localfile.PrivateDir(dir, st) {
 		return errors.New("state directory must be a private directory (0700)")
 	}
-	return (&Store{Dir: dir}).Pending(scope, p)
+	return (&Store{Dir: dir}).pending(scope, p, tree)
 }
 
 // OpenContext waits for an available store or context cancellation.
@@ -180,7 +192,7 @@ func (s *Store) Close() error { return s.lock.Close() }
 
 func validID(id string) bool { b, e := hex.DecodeString(id); return e == nil && len(b) == 16 }
 
-// Every mutation opens its own Store and CheckPending uses a separate reader.
+// Each mutation opens its own Store and CheckPending uses a separate reader.
 // Docker Desktop file sharing can return ENOENT for an enumerated record while
 // another goroutine renames its replacement. Coordinate only local journal I/O
 // across those handles. Never wait for a network transfer or skip a missing
@@ -198,16 +210,64 @@ func (s *Store) Save(r *Record) error {
 	}
 	recordPublication.Lock()
 	defer recordPublication.Unlock()
-	return durablefile.Replace(filepath.Join(s.Dir, r.ID+".json"), ".record-", b, s.syncDirectory)
+	name := filepath.Join(s.Dir, r.ID+".json")
+	// Legacy operations may only be updated by exclusive recovery.
+	if r.Deletion() && r.SpoolReleased && r.SourcePath == "" && r.Scope != "" &&
+		cloudpath.Descendant(r.WriteRoot, r.Path) {
+		switch r.State {
+		case "DeleteSent", "DeleteUnknown", "Committed", "Rejected":
+		default:
+			return errors.New("invalid deletion state")
+		}
+	} else if r.Kind != "" && r.Kind != "upload" && !r.Streaming() {
+		old, err := readRecord(name)
+		if err != nil || !s.exclusive || old.Kind != r.Kind || old.Scope != r.Scope ||
+			old.Path != r.Path || old.SourcePath != r.SourcePath || old.WriteRoot != r.WriteRoot {
+			return errors.New("legacy journals are restricted to existing recovery records")
+		}
+	}
+	if err := durablefile.Replace(name, ".record-", b, s.syncDirectory); err != nil {
+		return err
+	}
+	// Publish the terminal state in place first. If interrupted before the
+	// move, it is still readable and no longer reserves the path.
+	if r.Deletion() && r.SpoolReleased && (r.State == "Committed" || r.State == "Rejected") {
+		return s.archiveDelete(name)
+	}
+	return nil
 }
 
 // Records lists all operations; malformed entries fail closed.
 func (s *Store) Records() ([]Record, error) {
 	recordPublication.RLock()
 	defer recordPublication.RUnlock()
+	records, err := readRecords(s.Dir)
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(s.Dir, deleteReceipts)
+	if err := checkReceiptDir(dir); errors.Is(err, os.ErrNotExist) {
+		return records, nil
+	} else if err != nil {
+		return nil, err
+	}
+	receipts, err := readRecords(dir)
+	if err != nil {
+		return nil, err
+	}
+	for i := range receipts {
+		r := &receipts[i]
+		if !r.Deletion() || (r.State != "Committed" && r.State != "Rejected") {
+			return nil, errors.New("invalid archived deletion receipt")
+		}
+	}
+	return append(records, receipts...), nil
+}
+
+func readRecords(dir string) ([]Record, error) {
 	// Read the directory literally. Glob interprets metacharacters in the
 	// configured state path and silently ignores directory enumeration errors.
-	entries, e := os.ReadDir(s.Dir)
+	entries, e := os.ReadDir(dir)
 	if e != nil {
 		return nil, e
 	}
@@ -217,20 +277,28 @@ func (s *Store) Records() ([]Record, error) {
 		if !strings.HasSuffix(name, ".json") {
 			continue
 		}
-		b, e := localfile.ReadFile(filepath.Join(s.Dir, name))
-		if e != nil {
-			return nil, e
-		}
-		var r Record
-		if e = json.Unmarshal(b, &r); e != nil {
-			return nil, e
-		}
-		if !validID(r.ID) || name != r.ID+".json" {
-			return nil, errors.New("invalid journal record")
+		r, err := readRecord(filepath.Join(dir, name))
+		if err != nil {
+			return nil, err
 		}
 		records = append(records, r)
 	}
 	return records, nil
+}
+
+func readRecord(name string) (Record, error) {
+	b, err := localfile.ReadFile(name)
+	if err != nil {
+		return Record{}, err
+	}
+	var r Record
+	if err := json.Unmarshal(b, &r); err != nil {
+		return Record{}, err
+	}
+	if !validID(r.ID) || filepath.Base(name) != r.ID+".json" {
+		return Record{}, errors.New("invalid journal record")
+	}
+	return r, nil
 }
 
 // Pending prevents a later invocation from blindly replaying an unresolved write.
@@ -239,7 +307,9 @@ func (s *Store) Pending(scope, p string) error { return s.pending(scope, p, fals
 // PendingSubtree prevents a directory operation from crossing unresolved children.
 func (s *Store) PendingSubtree(scope, p string) error { return s.pending(scope, p, true) }
 func (s *Store) pending(scope, p string, tree bool) error {
-	records, e := s.Records()
+	recordPublication.RLock()
+	records, e := readRecords(s.Dir)
+	recordPublication.RUnlock()
 	if e != nil {
 		return e
 	}
@@ -263,53 +333,16 @@ func (s *Store) pending(scope, p string, tree bool) error {
 
 // Prepare persists exact input bytes before any remote operation.
 func (s *Store) Prepare(ctx context.Context, scope, p string, in io.Reader, size, max int64) (*Record, error) {
-	return s.prepare(ctx, scope, p, in, size, max, "", "", false)
-}
-
-// PrepareMove publishes the operation identity with the first durable record.
-// A crash must never turn a move backup into a resumable upload.
-func (s *Store) PrepareMove(ctx context.Context, scope, source, target string, in io.Reader, size, max int64, overwrite bool) (*Record, error) {
-	if source == "" || source == target {
-		return nil, errors.New("move requires distinct source and destination")
-	}
-	if err := s.Pending(scope, source); err != nil {
-		return nil, err
-	}
-	return s.prepare(ctx, scope, target, in, size, max, "move", source, overwrite)
-}
-
-// PrepareDirectoryMove records both subtree reservations with the first backup publication.
-func (s *Store) PrepareDirectoryMove(ctx context.Context, scope, source, target string, in io.Reader, max int64) (*Record, error) {
-	if source == "" || target == "" || source == target || strings.HasPrefix(source, target+"/") || strings.HasPrefix(target, source+"/") {
-		return nil, errors.New("directory move requires disjoint source and destination")
-	}
-	for _, p := range []string{source, target} {
-		if err := s.PendingSubtree(scope, p); err != nil {
-			return nil, err
-		}
-	}
-	return s.prepare(ctx, scope, target, in, -1, max, "dirmove", source, false)
-}
-
-// PrepareDeletion publishes the deletion kind before any recovery-visible record.
-func (s *Store) PrepareDeletion(ctx context.Context, scope, p, kind string) (*Record, error) {
-	if kind != "delete" && kind != "rmdir" {
-		return nil, errors.New("invalid deletion kind")
-	}
-	return s.prepare(ctx, scope, p, strings.NewReader(""), 0, 0, kind, "", false)
-}
-
-func (s *Store) prepare(ctx context.Context, scope, p string, in io.Reader, size, max int64, kind, source string, overwrite bool) (*Record, error) {
-	return s.prepareWith(ctx, scope, p, in, size, max, kind, source, overwrite, DurableFileSpool{})
+	return s.prepareWith(ctx, scope, p, in, size, max, DurableFileSpool{})
 }
 
 // PrepareSource records an existing local file without copying its bytes. The
 // caller must keep the source unchanged until independent remote verification.
 func (s *Store) PrepareSource(ctx context.Context, scope, p, source string, max int64) (*Record, error) {
-	return s.prepareWith(ctx, scope, p, nil, -1, max, "upload", "", false, SourceFileSpool{Path: source})
+	return s.prepareWith(ctx, scope, p, nil, -1, max, SourceFileSpool{Path: source})
 }
 
-func (s *Store) prepareWith(ctx context.Context, scope, p string, in io.Reader, size, max int64, kind, source string, overwrite bool, spool Spool) (*Record, error) {
+func (s *Store) prepareWith(ctx context.Context, scope, p string, in io.Reader, size, max int64, spool Spool) (*Record, error) {
 	if max < 0 || size > max {
 		return nil, ErrUploadTooLarge
 	}
@@ -320,13 +353,11 @@ func (s *Store) prepareWith(ctx context.Context, scope, p string, in io.Reader, 
 	if _, e := rand.Read(id[:]); e != nil {
 		return nil, e
 	}
-	r := &Record{ID: hex.EncodeToString(id[:]), Scope: scope, WriteRoot: s.WriteRoot, Path: p, State: "Prepared", Kind: kind, SourcePath: source, Overwrite: overwrite}
-	if kind == "" || kind == "upload" {
-		if !ValidMode(s.VerifyMode) {
-			return nil, errors.New("invalid upload verification mode")
-		}
-		r.VerifyMode = s.VerifyMode
+	r := &Record{ID: hex.EncodeToString(id[:]), Scope: scope, WriteRoot: s.WriteRoot, Path: p, State: "Prepared", Kind: "upload"}
+	if !ValidMode(s.VerifyMode) {
+		return nil, errors.New("invalid upload verification mode")
 	}
+	r.VerifyMode = s.VerifyMode
 	if err := spool.Prepare(ctx, s, r, in, size, max); err != nil {
 		return nil, err
 	}

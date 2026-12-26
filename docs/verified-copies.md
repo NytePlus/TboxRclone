@@ -4,7 +4,7 @@
 
 ## 准备
 
-在仓库根目录执行。按 [README](../README.md) 初始化固定的 rclone 子模块并应用补丁。Linux 上安装仓库指定的 Go 工具链后可这样构建。
+在仓库根目录执行。Go 会自动下载固定的 rclone 模块。Linux 上安装仓库指定的 Go 工具链后可这样构建。
 
 ```sh
 mkdir -p bin

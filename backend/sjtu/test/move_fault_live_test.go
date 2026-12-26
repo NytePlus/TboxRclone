@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/nyte/TboxRclone/internal/sjtu/treebackup"
 	"github.com/nyte/TboxRclone/internal/testkit/faultproxy"
@@ -89,24 +88,23 @@ func TestLiveMoveResponseLoss(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := os.Getenv("TBOX_MOVE_FAULT_DIRECTORY") == "1"
-	kind, operation := "file", "move"
+	kind := "file"
 	if directory {
-		kind, operation = "directory", "dirmove"
+		kind = "directory"
 	}
 	type result struct {
-		Directory           bool               `json:"directory"`
-		Fixture             string             `json:"fixture"`
-		Overwrite           bool               `json:"overwrite"`
-		Cancel              bool               `json:"context_cancelled"`
-		OriginStatus        int                `json:"origin_http"`
-		VerifiedBeforeDrop  bool               `json:"independent_verified_before_drop"`
-		StateAfterCall      string             `json:"state_after_call"`
-		StateAfterReconcile string             `json:"state_after_reconcile"`
-		PendingBoth         bool               `json:"pending_both_before_reconcile"`
-		BackupMatches       bool               `json:"backup_matches"`
-		Mutations           int                `json:"move_requests"`
-		Pass                bool               `json:"pass"`
-		Events              []faultproxy.Event `json:"events"`
+		Directory          bool               `json:"directory"`
+		Fixture            string             `json:"fixture"`
+		Overwrite          bool               `json:"overwrite"`
+		Cancel             bool               `json:"context_cancelled"`
+		OriginStatus       int                `json:"origin_http"`
+		VerifiedBeforeDrop bool               `json:"independent_verified_before_drop"`
+		Unknown            bool               `json:"outcome_unknown"`
+		Refreshed          bool               `json:"cloud_verified_after_drop"`
+		UploadsOnly        bool               `json:"only_upload_records"`
+		Mutations          int                `json:"move_requests"`
+		Pass               bool               `json:"pass"`
+		Events             []faultproxy.Event `json:"events"`
 	}
 	report := struct {
 		At      string    `json:"at"`
@@ -275,67 +273,17 @@ func TestLiveMoveResponseLoss(t *testing.T) {
 				case <-time.After(30 * time.Second):
 					t.Fatal("move did not finish after response loss")
 				}
-				if cancelCall {
-					if err == nil {
-						t.Fatal("cancelled operation reported success")
-					}
-				} else if err != nil {
+				checkMutationError(t, err)
+				out.Unknown = errors.Is(err, smh.ErrUnknown)
+				if !out.Unknown || cancelCall && !errors.Is(err, context.Canceled) {
+					t.Fatal("lost response or cancellation misclassified", err)
+				}
+				checkMoveJournal(t, state, root+"/"+prefix)
+				out.UploadsOnly = true
+				if err = verifyLiveMoveOutcome(ctx, independent, root+"/"+source, root+"/"+target, payload, directory); err != nil {
 					t.Fatal(err)
 				}
-				s, err := journal.Open(state)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer s.Close()
-				records, err := s.Records()
-				if err != nil {
-					t.Fatal(err)
-				}
-				var record *journal.Record
-				for i := range records {
-					if records[i].Kind == operation && records[i].Path == root+"/"+target {
-						if record != nil {
-							t.Fatal("duplicate move record")
-						}
-						record = &records[i]
-					}
-				}
-				if record == nil {
-					t.Fatal("move record missing")
-				}
-				out.StateAfterCall = record.State
-				backup, err := s.Data(record)
-				if err != nil {
-					t.Fatal(err)
-				}
-				out.BackupMatches = liveMoveBackupMatches(backup, payload, directory)
-				backup.Close()
-				if !out.BackupMatches {
-					t.Fatal("backup lost")
-				}
-				if cancelCall {
-					out.PendingBoth = errors.Is(s.Pending(record.Scope, record.SourcePath), journal.ErrPending) && errors.Is(s.Pending(record.Scope, record.Path), journal.ErrPending)
-					if directory {
-						out.PendingBoth = out.PendingBoth && errors.Is(s.Pending(record.Scope, record.SourcePath+"/child"), journal.ErrPending) && errors.Is(s.Pending(record.Scope, record.Path+"/child"), journal.ErrPending)
-					}
-					if !out.PendingBoth || record.State != "MoveUnknown" {
-						t.Fatal("unresolved reservations lost", record.State)
-					}
-				} else if record.State != "Committed" {
-					t.Fatal(record.State)
-				}
-				if err = recovery.Reconcile(ctx, s, independent, record); err != nil {
-					t.Fatal(err)
-				}
-				out.StateAfterReconcile = record.State
-				if record.State != "Committed" {
-					t.Fatal(record.State)
-				}
-				for _, path := range []string{record.SourcePath, record.Path} {
-					if err = s.Pending(record.Scope, path); err != nil {
-						t.Fatal(err)
-					}
-				}
+				out.Refreshed = true
 				for _, event := range proxy.Events(0) {
 					if event.Method == "PUT" && event.Phase == "received" {
 						out.Mutations++
@@ -389,20 +337,25 @@ func verifyLiveMoveOutcome(ctx context.Context, c *smh.Client, source, target st
 	return nil
 }
 
-func liveMoveBackupMatches(reader io.Reader, payload []byte, directory bool) bool {
-	if !directory {
-		data, err := io.ReadAll(reader)
-		return err == nil && bytes.Equal(data, payload)
+// The fixture PUTs must still have committed records. Native MOVE creates
+// none, including when the process is killed with its response withheld.
+func checkMoveJournal(t *testing.T, state, prefix string) {
+	t.Helper()
+	records, err := (&journal.Store{Dir: state}).Records()
+	if err != nil {
+		t.Fatal(err)
 	}
-	actual, err := treebackup.Manifest(reader)
-	expected := liveMoveTree(payload)
-	if err != nil || len(actual) != len(expected) {
-		return false
-	}
-	for name, want := range expected {
-		if got, ok := actual[name]; !ok || got != want {
-			return false
+	found := false
+	for _, r := range records {
+		if !strings.HasPrefix(r.Path, prefix+"-") && !strings.HasPrefix(r.SourcePath, prefix+"-") {
+			continue
 		}
+		if (r.Kind != "" && r.Kind != "upload" && !r.Streaming()) || r.State != "Committed" {
+			t.Fatal("unexpected journal record for move fixture", r.Kind, r.State)
+		}
+		found = true
 	}
-	return true
+	if !found {
+		t.Fatal("missing fixture upload receipts")
+	}
 }

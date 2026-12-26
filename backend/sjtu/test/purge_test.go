@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
@@ -63,9 +62,9 @@ func TestPurgeOneRequest(t *testing.T) {
 			if err := operations.Purge(t.Context(), f, dir); err != nil {
 				t.Fatal(err)
 			}
-			rec := oneRemoteRecord(t, f)
-			if rec.Kind != "purge" || rec.State != "Committed" || rec.RecycledID != "9007199254740993" || deletes.Load() != 1 || mode == "async" && polls.Load() != 1 {
-				t.Fatalf("unexpected receipt or number of submissions: %+v", rec)
+			assertNoJournal(t, f)
+			if deletes.Load() != 1 || mode == "async" && polls.Load() != 1 {
+				t.Fatal("unexpected number of submissions or polls", deletes.Load(), polls.Load())
 			}
 			f.BackendRoot = contractRoot
 			if _, err := f.NewObject(t.Context(), "tree/sub/file"); !errors.Is(err, fs.ErrorObjectNotFound) {
@@ -132,14 +131,14 @@ func TestPurgeGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = s.Store.BeginCopy(t.Context(), s.Scope, contractRoot+"/TREE/sub/file", contractRoot+"/out", "v1", "", 1, false)
+	_, err = s.Store.BeginStream(t.Context(), s.Scope, contractRoot+"/TREE/sub/file", "multipart", 1)
 	s.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	err = f.Purge(t.Context(), "tree")
 	if !errors.Is(err, journal.ErrPending) || writes.Load() != 0 {
-		t.Fatal("purge crossed a pending source", err, writes.Load())
+		t.Fatal("purge crossed a pending upload", err, writes.Load())
 	}
 }
 
@@ -177,18 +176,13 @@ func TestPurgeRequiresRetentionEvidence(t *testing.T) {
 }
 
 func TestPurgeUnknownNeverFallsBackOrReplays(t *testing.T) {
-	for _, mode := range []string{"lost", "partial", "no receipt", "missing ID", "wrong ID", "wrong path", "not visible yet", "recreated", "task failed", "task no result"} {
+	for _, mode := range []string{"lost", "partial", "no receipt", "missing ID", "recreated", "task failed", "task no result"} {
 		t.Run(mode, func(t *testing.T) {
 			sim, f := purgeFixture(t)
 			var deletes, lookups atomic.Int32
 			observeRequests(f, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-				if strings.HasPrefix(r.URL.Path, "/api/v1/recycled/") && lookups.Add(1) > 1 {
-					if mode == "wrong path" {
-						return apiResponse(r, 200, `{"totalNum":1,"contents":[{"spaceId":"local-space","recycledItemId":9007199254740993,"originalPath":["other"],"type":"dir","remainingTime":2}]}`)
-					}
-					if mode == "not visible yet" && lookups.Load() == 2 {
-						return apiResponse(r, 200, `{"totalNum":0,"contents":[]}`)
-					}
+				if strings.HasPrefix(r.URL.Path, "/api/v1/recycled/") {
+					lookups.Add(1)
 				}
 				if strings.HasPrefix(r.URL.Path, "/api/v1/task/") {
 					if mode == "task failed" {
@@ -223,39 +217,31 @@ func TestPurgeUnknownNeverFallsBackOrReplays(t *testing.T) {
 				case "missing ID":
 					res.Body.Close()
 					return apiResponse(r, 200, `{}`)
-				case "wrong ID":
-					res.Body.Close()
-					return apiResponse(r, 200, `{"recycledItemId":9007199254740994}`)
 				case "recreated":
 					sim.mu.Lock()
 					sim.putDir(contractRoot + "/tree")
 					sim.mu.Unlock()
 					sim.seedFile("tree/new", "replacement", "")
+					res.Body.Close()
+					return nil, io.ErrUnexpectedEOF
 				}
 				return res, nil
 			})
 			err := operations.Purge(t.Context(), f, "tree")
 			checkMutationError(t, err)
-			if !errors.Is(err, smh.ErrUnknown) {
+			want := smh.ErrUnknown
+			if mode == "task failed" {
+				want = smh.ErrTaskFailed
+			}
+			if !errors.Is(err, want) {
 				t.Fatal("unsafe classified outcome", err)
 			}
-			rec := oneRemoteRecord(t, f)
-			if rec.State == "Committed" || rec.State == "Rejected" {
-				t.Fatal("unexpected terminal state", rec.State)
+			assertNoJournal(t, f)
+			if lookups.Load() != 1 {
+				t.Fatal("unexpected recycle scan after request", lookups.Load())
 			}
-			if err = f.Purge(t.Context(), "tree"); !errors.Is(err, journal.ErrPending) {
-				t.Fatal("allowed replay", err)
-			}
-			if err = f.Mkdir(t.Context(), "TREE/new-child"); !errors.Is(err, journal.ErrPending) {
-				t.Fatal("child creation bypassed reservation", err)
-			}
-			err = recoverRecord(t, f, &rec)
-			if mode == "not visible yet" {
-				if err != nil || rec.State != "Committed" {
-					t.Fatal("receipt did not resolve", err)
-				}
-			} else if err == nil {
-				t.Fatal("missing evidence led to false recovery")
+			if _, err := f.List(t.Context(), ""); err != nil {
+				t.Fatal("cannot refresh parent", err)
 			}
 			if deletes.Load() != 1 {
 				t.Fatal("dangerous fallback or replay", deletes.Load())
@@ -268,29 +254,5 @@ func TestPurgeUnknownNeverFallsBackOrReplays(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestWebDAVDeleteNeverPurges(t *testing.T) {
-	_, f := purgeFixture(t)
-	var deletes atomic.Int32
-	observeRequests(f, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
-		if r.Method == "DELETE" {
-			deletes.Add(1)
-		}
-		return next.RoundTrip(r)
-	})
-	client := http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequestWithContext(t.Context(), "DELETE", startDAV(t, f)+"/tree/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode != http.StatusMethodNotAllowed || deletes.Load() != 0 || readContents(t, f, "tree/sub/file") != "keep until purge" {
-		t.Fatalf("WebDAV DELETE returned %d, sent %d deletes", res.StatusCode, deletes.Load())
 	}
 }

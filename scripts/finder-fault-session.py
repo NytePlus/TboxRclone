@@ -9,8 +9,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-COMPOSE = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.yml'),
-           '-f', str(ROOT / 'docker-compose.doh.yml')]
+COMPOSE = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.yml')]
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('action', choices=['start', 'restart', 'restore'])
 p.add_argument('evidence', type=Path)
@@ -56,7 +55,7 @@ if a.action == 'start':
                TBOX_STATE_DIR='/state/' + state,
                TBOX_OWNERSHIP_DIR='/state/owners-' + state,
                TBOX_FAULT_WEBDAV_PORT='8686', TBOX_LAB_OVERWRITE='true',
-               TBOX_LAB_DELETE='false', TBOX_LAB_MOVE='false',
+               TBOX_LAB_DELETE='false', TBOX_LAB_PURGE='false', TBOX_LAB_MOVE='false',
                TBOX_FAULT_HOSTS=','.join(['pan.sjtu.edu.cn:443', 's3pan.jcloud.sjtu.edu.cn:443'] +
                    [f's3pan{i}.jcloud.sjtu.edu.cn:443' for i in range(1, 5)]))
     if a.file_operations:
@@ -75,6 +74,7 @@ if a.action == 'start':
 elif a.action == 'restart':
     plan = json.loads(plan_path.read_text())
     env = plan['environment']
+    env.setdefault('TBOX_LAB_PURGE', 'false')
     state_dir = ROOT / '.state' / Path(env['TBOX_STATE_DIR']).name
     records = [json.loads(path.read_text()) for path in state_dir.glob('*.json')]
     pending = [r for r in records if r.get('state') not in ['Committed', 'Rejected', 'Aborted']]
@@ -108,7 +108,7 @@ else:
         env={**os.environ, **plan['environment']})
     run(['python3', str(ROOT / 'scripts/live-webdav-state.py'), 'restore', str(snapshot)])
     run(COMPOSE + ['--profile', 'live', 'up', '-d', '--wait', '--wait-timeout', '180', 'webdav'],
-        env={**os.environ, **json.loads(snapshot.read_text())['compose_environment']})
+        env={**os.environ, 'TBOX_LAB_PURGE': 'false', **json.loads(snapshot.read_text())['compose_environment']})
 run(['python3', str(ROOT / 'scripts/mount-webdav-macos.py'), 'mount'])
 run(['python3', str(ROOT / 'scripts/mount-webdav-macos.py'), 'check'])
 print('fault_session_' + a.action + '_complete')

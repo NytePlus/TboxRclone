@@ -3,10 +3,8 @@ package sjtu
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/rclone/rclone/fs"
 )
 
@@ -32,20 +30,11 @@ func (f *Fs) purge(ctx context.Context, dir string) error {
 	if !cloudpath.Descendant(f.WriteBoundary, p) {
 		return errors.Join(fs.ErrorPermissionDenied, errors.New("cannot purge the write root, account or paths outside it"))
 	}
-	release, err := f.AcquirePath(p, true, true)
+	release, err := f.acquireNative(ctx, AccessRequest{Path: p, Write: true, Tree: true})
 	if err != nil {
 		return err
 	}
 	defer release()
-	session, err := f.BeginMutation(ctx)
-	if err != nil {
-		return err
-	}
-	defer session.Close()
-	s := session.Store
-	if err := s.PendingSubtree(session.Scope, p); err != nil {
-		return err
-	}
 	info, err := f.Client.Info(ctx, p)
 	if err != nil {
 		return mapped(err, fs.ErrorDirNotFound)
@@ -63,15 +52,8 @@ func (f *Fs) purge(ctx context.Context, dir string) error {
 	if err = f.Client.CheckRecycle(ctx); err != nil {
 		return err
 	}
-	r, err := s.BeginPurge(ctx, session.Scope, p)
-	if err != nil {
-		return err
-	}
-	sub, submitErr := f.Client.TrashDirectory(ctx, p)
-	if _, err = recovery.FinishRemote(ctx, s, f.Client, r, sub, submitErr); err != nil {
-		return fmt.Errorf("purge operation %s (%s): %w", r.ID, r.State, err)
-	}
-	return nil
+	_, err = f.Client.TrashDirectory(ctx, p)
+	return err
 }
 
 var _ fs.Purger = (*Fs)(nil)

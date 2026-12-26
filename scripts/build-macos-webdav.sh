@@ -8,7 +8,6 @@ if [ "$(uname -s)" != Darwin ]; then
   exit 1
 fi
 
-sh "$project_dir/scripts/rclone-patches.sh" --check
 arch=$(uname -m)
 case "$arch" in
   arm64|x86_64) ;;

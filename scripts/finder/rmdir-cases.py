@@ -26,6 +26,8 @@ live = json.loads(subprocess.check_output(['docker','inspect','tboxrclone-webdav
 actual = dict(x.split('=',1) for x in live['Config']['Env'])
 if not live['State']['Running'] or remote not in live['Config']['Cmd'] or actual.get('RCLONE_CONFIG_SJTU_STATE_DIR') != env['TBOX_STATE_DIR']:
     p.error('live service differs from session')
+if a.case == 'rmdir' and actual.get('RCLONE_SJTU_LAB_PURGE') != 'false':
+    p.error('rmdir acceptance requires directory purge disabled')
 subprocess.run(['python3',str(ROOT/'scripts/mount-webdav-macos.py'),'check'],check=True,timeout=30)
 out = a.evidence.resolve()
 if ROOT/'evidence' not in out.parents:

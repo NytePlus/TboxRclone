@@ -3,20 +3,19 @@ package sjtu
 import (
 	"context"
 	"errors"
-	"net/url"
 	"path"
+	"slices"
+	"strings"
 
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/fserrors"
 )
 
-// Move preserves a source backup and reconciles a single server-side request.
+// Move and rename use a single server-side request, even for large files.
 func (f *Fs) Move(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
 	o, err := f.move(ctx, src, remote)
 	if err != nil {
-		return nil, fserrors.NoRetryError(err)
+		return nil, noMutationRetry(err)
 	}
 	return o, nil
 }
@@ -28,59 +27,29 @@ func (f *Fs) move(ctx context.Context, src fs.Object, remote string) (fs.Object,
 		return nil, fs.ErrorCantMove
 	}
 	old, ok := src.(*Object)
-	if !ok {
+	if !ok || old == nil || old.Backend == nil {
 		return nil, fs.ErrorCantMove
 	}
-	if err := old.Backend.WriteAllowed(old.RemotePath); err != nil {
-		return nil, err
-	}
-	scope := f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space
-	if scope != old.Backend.Client.Endpoint+"/"+old.Backend.Client.Library+"/"+old.Backend.Client.Space || f.Opt.StateDir != old.Backend.Opt.StateDir {
-		return nil, fs.ErrorCantMove
-	}
-	writeRoot, err := f.writeRoot()
+	source, target, err := f.movePaths(old.Backend, old.RemotePath, remote)
 	if err != nil {
 		return nil, err
 	}
-	sourceRoot, err := old.Backend.writeRoot()
-	if err != nil || sourceRoot != writeRoot {
-		return nil, fs.ErrorCantMove
-	}
-	source, err := old.Backend.FullPath(old.RemotePath)
-	if err != nil {
-		return nil, err
-	}
-	target, err := f.FullPath(remote)
-	if err != nil {
-		return nil, err
-	}
-	release, err := f.AcquirePaths(AccessRequest{source, true, false}, AccessRequest{target, true, false})
+	release, err := f.acquireNative(ctx, AccessRequest{source, true, false}, AccessRequest{target, true, false})
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	session, err := f.BeginMutation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	s := session.Store
-	for _, p := range []string{source, target} {
-		if err = s.PendingSubtree(scope, p); err != nil {
-			return nil, err
-		}
-	}
 	current, err := f.Client.Info(ctx, source)
 	if err != nil {
 		return nil, mapped(err, fs.ErrorObjectNotFound)
 	}
-	if current.Type == "dir" || old.Item.ETag == "" || current.ETag != old.Item.ETag || current.Size != old.Item.Size {
+	if !current.IsFile() || old.Item.ETag == "" || current.ETag != old.Item.ETag || current.Size != old.Item.Size {
 		return nil, errors.New("move source changed")
 	}
 	if source == target {
 		return src, nil
 	}
-	strategy := "ask"
+	overwrite := false
 	if dest, e := f.Client.Info(ctx, target); e == nil {
 		if dest.Type == "dir" {
 			return nil, fs.ErrorIsDir
@@ -88,48 +57,24 @@ func (f *Fs) move(ctx context.Context, src fs.Object, remote string) (fs.Object,
 		if !f.Opt.LabOverwrite {
 			return nil, errors.New("move target exists; lab_overwrite is disabled")
 		}
-		strategy = "overwrite"
+		overwrite = true
 	} else if !smh.IsStatus(e, 404) {
 		return nil, e
 	}
-	// Preserve the complete source before submitting a potentially ambiguous move.
-	reader, err := f.Client.Open(ctx, source, current, 0, -1)
+	if err = f.mkdirCloudPath(ctx, path.Dir(target)); err != nil {
+		return nil, err
+	}
+	if err = f.Client.Move(ctx, source, target, false, overwrite); err != nil {
+		return nil, err
+	}
+	// rclone needs an Object for the destination. Read its metadata only.
+	item, err := f.Client.Info(ctx, target)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(smh.ErrUnknown, err)
 	}
-	r, err := s.PrepareMove(ctx, scope, source, target, reader, int64(current.Size), int64(f.Opt.MaxUpload), strategy == "overwrite")
-	closeErr := reader.Close()
-	if err != nil {
-		return nil, err
+	if !item.IsFile() || item.Size != current.Size || (item.Path != nil && !slices.Equal(item.Path, strings.Split(target, "/"))) ||
+		(current.CRC64 != "" && item.CRC64 != "" && current.CRC64 != item.CRC64) {
+		return nil, errors.Join(smh.ErrUnknown, errors.New("move destination metadata differs from source"))
 	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	r.Kind = "move"
-	r.SourcePath = source
-	r.OldETag = current.ETag
-	r.OldSize = int64(current.Size)
-	if err = f.bindWriteRoot(s, r); err != nil {
-		return nil, err
-	}
-	parent := path.Dir(remote)
-	if parent == "." {
-		parent = ""
-	}
-	if err = f.Mkdir(ctx, parent); err != nil {
-		return nil, err
-	}
-	r.State = "MoveSent"
-	if err = s.Save(r); err != nil {
-		return nil, err
-	}
-	requestErr := f.Client.JSON(ctx, "PUT", "file", target, url.Values{"conflict_resolution_strategy": {strategy}}, map[string]string{"from": source}, nil)
-	r.State = "MoveUnknown"
-	if err = s.Save(r); err != nil {
-		return nil, errors.Join(requestErr, err)
-	}
-	if err = recovery.Reconcile(ctx, s, f.Client, r); err != nil {
-		return nil, errors.Join(requestErr, err)
-	}
-	return f.NewObject(ctx, remote)
+	return &Object{Backend: f, RemotePath: remote, Item: item}, nil
 }

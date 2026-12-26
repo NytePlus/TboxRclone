@@ -4,6 +4,15 @@
 
 这是验收规格，**不是测试运行报告**。执行状态以 [`test-manifest.json`](test-manifest.json) 和生成报告为准。P0 不得因当前实现失败而降低预期；SKIP/未知不计 PASS。后端测试使用 rclone/Go 体系；macOS 用户路径由原生 UI 和真实终端执行。
 
+**验收证据与运行时恢复分开。** [上传记录](product-boundaries.md#journal-的范围)用于核对会话和进度。原生操作通过实际返回值、独立云端清单、挂载重读和对应场景的回收站证据核验。验收仍要求内容、目录结构和用户可见结果正确。旧版证据中的非上传记录仅描述当时实现。
+
+本地回归可用下列命令单独运行，不需要云盘凭据。`TestWebDAVNativeResponseLoss` 在本地 SMH 执行操作后丢弃响应，检查 WebDAV 报错且没有重发。`TestNativeTaskProcessDeath` 在轮询异步删除时终止子进程，用原状态目录重启，检查同名新文件受到保护、只按已持久化的任务 ID 获取原任务结果。`TestWebDAVDirectoryDelete` 和 `TestWebDAVDirectoryDeleteRetry` 验证逐项回收、部分失败和手动重试。`TestLegacyNativeRecovery` 验证旧记录只通过 GET 核对云端。这些测试不能证明真实云端的原子性。
+
+```sh
+docker compose run --rm go-tests go test -race -count=1 ./backend/sjtu/test \
+  -run '^Test(Native|WebDAVNative|WebDAVDirectoryDelete|LegacyNative)'
+```
+
 ## 1. 服务端语义发现实验（扩展参考，非本轮必跑清单）
 
 创建独立实验根 `codex-api-lab/<run-id>/`，所有数据由实验生成；读写仅限此目录，删除进回收站，恢复仅使用本次 recycledItemId。记录服务端版本（若可获得）、客户端版本、操作时序、请求/任务标识、状态码、脱敏 JSON、旧/新对象身份、完整 SHA-256 和目录树。
@@ -11,7 +20,7 @@
 1. **基线**：认证、info、分页、Range、空文件、单片、多片；对每个候选接口将 F/S 升为 V 或记录不支持，不把 403 直接判定为接口不存在。
 2. **幂等性**：相同分片连续重放；相同 K confirm 两次；abort 两次；confirm 与 abort 同时；记录版本数/回收站数/临时项，不只比较最终文件名。
 3. **提交丢响应**：使用代理让请求真正到达服务器并由独立读确认完成，再丢弃响应；分别覆盖 confirm、MOVE、DELETE、异步 task 受理。普通“发送前断网”不能代替此实验。
-4. **发布边界**：旧文件 A、新文件 B，不同大小和内容；在后端确认和移动覆盖边界验证旧版不会被部分新版或混合字节替换。Finder 新建文件的初始零字节 PUT 是明确例外，保存完成后必须重开为完整内容。在提交边界反复注入断网/进程 kill；有限次数通过不是服务端掉电原子性的形式证明。
+4. **发布边界**：旧文件 A、新文件 B，不同大小和内容；验证上传确认不会发布部分内容或混合版本。WebDAV COPY 和 MOVE 允许先删除旧目标，失败时需核对源和目标状态，不要求旧目标仍在原位。Finder 新建文件的初始零字节 PUT 是明确例外，保存完成后必须重开为完整内容。在提交边界反复注入断网/进程 kill；有限次数通过不是服务端掉电原子性的形式证明。
 5. **单客户端并发**：验证 Finder 自身的 PROPFIND/LOCK/PUT/MOVE 等重叠请求不会损坏内容或静默覆盖；不规定必须返回 423。不同文件和同会话分片允许并行。历史服务端 CAS、guard claim 和第二客户端实验只保留为能力发现；客户端独占不替代提交丢响应和崩溃测试。
 6. **目录与查询**：目录专用 move/copy、非空 rmdir 竞态、任务部分失败、游标分页变化、版本查询可见延迟、上传任务过期保留时间。
 7. **同步接口**：进一步定位 fs-journal 的 syncId/dirNode 建立和清理流程，验证 ssn 的含义、重复操作以及 modificationTime 是否持久；不能仅凭名称就将其当事务序号。
@@ -57,8 +66,8 @@ V 证据记录模板：`run_id / operation / evidence_before / request_redacted 
 | C-011 | ST-011-T | 非空目录不会被误删：空目录 | 空目录删除；非空/竞态不递归删除用户内容 |
 | C-011 | ST-011-F | 非空目录不会被误删：非空目录 | 非空目录删除明确拒绝，已有内容完整保留 |
 | C-012 | ST-012-T | Finder 锁流程兼容：正确 token/有效时间 | 当前服务进程内正确 token 可完成保存；不虚报持久云端锁 |
-| C-013 | ST-013-T | Finder 覆盖与目录复制正确：目标不存在 | 完整复制；F 拒绝覆盖；安全保存不先删旧版导致丢失 |
-| C-013 | ST-013-F | Finder 覆盖与目录复制正确：目标已存在，Overwrite 缺省/T/F；文件目录冲突 | 完整复制；F 拒绝覆盖；安全保存不先删旧版导致丢失 |
+| C-013 | ST-013-T | Finder 覆盖与目录复制正确：目标不存在 | 完整复制；F 拒绝覆盖；COPY 和 MOVE 允许先删除旧目标 |
+| C-013 | ST-013-F | Finder 覆盖与目录复制正确：目标已存在，Overwrite 缺省/T/F；文件目录冲突 | 完整复制；F 拒绝覆盖；COPY 和 MOVE 允许先删除旧目标 |
 | C-014 | ST-014-T | 特殊名字与元数据可重开：普通名称 | 路径可往返；冲突可见；不静默吞掉所需属性 |
 | C-014 | ST-014-F | 常见特殊名字可重开：中文、emoji、引号、%#?+ | 路径可往返；冲突可见；文件主体内容完整 |
 | C-015 | ST-015-T | 资源不足明确失败：正常权限、token、磁盘空间 | 保留可恢复副本；不把权限失败当空目录；退避有界 |
@@ -199,9 +208,9 @@ docker compose run --rm go-tests go run ./cmd/verify
 
 跨盘移动复用 `python3 scripts/finder/cross-disk-move.py SESSION NEW_EVIDENCE`，要求隔离 `ops-*` 故障会话。脚本确认源/挂载设备号不同，保留独立原始副本，真实执行 `mv`，在数据分片后暂停 confirm 响应并检查源文件仍完整，再释放并记录 journal/source 存在性采样。完整内容须另行独立回读；采样不声称提供原子文件系统事件追踪。
 
-挂载内文件/目录移动复用 `python3 scripts/finder/rmdir-cases.py --case move SESSION NEW_EVIDENCE`。脚本保存本地原始副本，执行真实 `mv`，输出命令和初步内容检查；仍需独立云端全量读取、源路径缺失核验、move/dirmove journal 确认及最终 Finder 截图审阅。
+挂载内文件/目录移动复用 `python3 scripts/finder/rmdir-cases.py --case move SESSION NEW_EVIDENCE`。脚本保存本地原始副本，执行真实 `mv`，输出命令和初步内容检查；仍需独立云端全量读取、源路径缺失核验、目录结构及文件 SHA-256 比对和最终 Finder 截图审阅。检查隔离目录的日志快照中只有准备阶段的上传记录。
 
-删除/移动放在最后的独立 `ops-*` 会话执行：`finder-fault-session.py start EVIDENCE --run-id ops-UNIQUE --transport direct --file-operations` 仅对新会话启用操作权限，保留原会话快照。`python3 scripts/finder/rmdir-cases.py SESSION NEW_EVIDENCE` 使用真实挂载上的终端 `rmdir` 检查非空拒绝与空目录删除，并记录命令、退出码和内容。随后以 `finish-upload.py` 收集独立云端和最终界面证据，使用 `verify-absence.py` 确认空目录消失、哨兵文件保留；命令成功本身不代表验收通过。
+删除/移动放在最后的独立 `ops-*` 会话执行：`finder-fault-session.py start EVIDENCE --run-id ops-UNIQUE --transport direct --file-operations` 仅对新会话启用操作权限，保留原会话快照。ST-011 仍要求挂载端 `rmdir` 删除空目录、拒绝非空目录。WebDAV DELETE 允许递归删除，`lab_purge=false` 无法阻止。只在隔离夹具上执行，若客户端发出 DELETE 造成哨兵丢失，应判失败。CLI Purge、WebDAV 递归删除与目录覆盖须单独验证。`python3 scripts/finder/rmdir-cases.py SESSION NEW_EVIDENCE` 使用真实挂载上的终端 `rmdir` 检查非空拒绝与空目录删除，并记录命令、退出码和内容。随后以 `finish-upload.py` 收集独立云端和最终界面证据，使用 `verify-absence.py` 确认空目录消失、哨兵文件保留；命令成功本身不代表验收通过。
 
 ```sh
 python3 scripts/finder/finish-upload.py SESSION RUN_EVIDENCE
@@ -221,16 +230,18 @@ python3 scripts/finder/finish-upload.py SESSION RUN_EVIDENCE
 
 ### 2026-11-14 覆盖协议补验（ST-013-F）
 
+当前跨类型 COPY/MOVE 允许先删除目标再替换。验收应检查 204、目标内容和源状态。以下历史结果不适用于当前跨类型覆盖。
+
 `evidence/ST-013-F/protocol-20261114` 保留真实直连服务的 COPY/MOVE 请求台账。缺省/T 返回 204 并替换完整内容；F 返回 412 且双方原内容保留；文件→目录及目录→文件返回 403，双方哨兵保留。18 个文件经本地参考、重新打开挂载、独立云端全量读取核验一致，MOVE 成功后的源路径在挂载和云端均不存在。最终 Finder 截图已查看，无进度窗或错误弹窗。原生 Finder 顺序替换证据复用 ST-006-T；不据此声称中断中的 Finder Replace 具有原子性。
 
 ### 删除用例收尾（ST-017-T）
 
 使用 `scripts/finder/rmdir-cases.py --case delete-prepare SESSION NEW_EVIDENCE` 仅准备独立 `DeleteCases` 夹具；保留 `reference/delete-me.txt`，预期最终目录仅含 `keep.txt`。`scripts/finder/delete-fixture.swift` 通过 Finder 唯一选中行解析后的完整文件 URL 核对目标，再发送 Command-Delete；它不确认删除弹窗。若自动审批要求当次确认，必须等待用户回复，不能改用 API 绕过。
 
-确认并完成删除后，依次使用已有 `finish-upload.py --skip-video`（录屏未覆盖操作时）、`verify-absence.py`（要求 `delete-me.txt` 不存在、`keep.txt` 完整）以及 `verify-delete.py SESSION DeleteCases/delete-me.txt NEW_RECEIPT.json` 收尾，最终截图必须实际查看。新脚本只读检查恰好一个已提交删除记录、非空回收站 ID、无同路径 pending 记录及 WebDAV HEAD 404；不能把回收站 ID 等同于已验证恢复，也不能把 HEAD 404 等同于后续写入成功。未点击确认时的负向检查已保存于 `evidence/ST-017-T/delete-20261114/before-confirm-receipt-check.json`，应为不通过，不能当作产品故障或已通过删除用例。
+确认并完成删除后，依次使用已有 `finish-upload.py --skip-video`（录屏未覆盖操作时）、`verify-absence.py`（要求 `delete-me.txt` 不存在、`keep.txt` 完整）以及 `verify-delete.py SESSION DeleteCases/delete-me.txt NEW_EVIDENCE/NEW_RECEIPT.json` 收尾，最终截图必须实际查看。脚本通过 `finder-inspect --recycled-file` 独立查找当前隔离路径的唯一有效回收站项，检查空间、文件类型、完整路径、保留时间、回收站 ID，并将大小与本地参考文件及已提交上传记录比对。还要求仅有一条已提交的删除记录，旧文件大小一致，若收到回收站 ID 则须与实查一致。其余记录必须为上传，不能有同路径待恢复任务，且 WebDAV HEAD 返回 404。回收站不可读或条目不唯一均不能通过。回收站 ID 只能用于追踪，后续写入和恢复能力需要另测。未点击确认时的负向检查已保存于 `evidence/ST-017-T/delete-20261114/before-confirm-receipt-check.json`，应为不通过，不能当作产品故障或已通过删除用例。
 
 2026-11-14 ST-017-T 已在用户当次明确确认后完成：Finder 删除成功，目标在挂载与独立云端清单中均不存在，邻近 keep.txt 三方内容一致；唯一删除记录 Committed，回收站 ID 为 61182908，无同路径 pending，后续 HEAD 返回 404。最终截图已查看，无错误或进度弹窗。证据位于 `evidence/ST-017-T/delete-20261114`；本次未重建同路径文件，未声称完成回收站恢复测试。此前等待授权记录及负向检查作为过程记录保留。
 
 ### 独立性能项目
 
-ST-018-T 已从系统验收删除。性能实验统一使用 `scripts/performance/benchmark-webdav.py` 与 `docker-compose.performance.yml`，不操作 Finder；流程、代码测量结果及历史 Finder 未达标记录见 [performance-experiments.md](performance-experiments.md)。性能结果不修改本页25项系统验收结论。
+ST-018-T 已从系统验收删除。性能实验统一使用 `scripts/performance/benchmark-webdav.py` 与 `docker-compose.yml`，不操作 Finder；流程、代码测量结果及历史 Finder 未达标记录见 [performance-experiments.md](performance-experiments.md)。性能结果不修改本页25项系统验收结论。

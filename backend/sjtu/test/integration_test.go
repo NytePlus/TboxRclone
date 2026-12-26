@@ -2,6 +2,7 @@ package test
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -26,13 +27,21 @@ func TestLiveIntegration(t *testing.T) {
 		t.Fatal("use TBOX_LIVE_REMOTE, not -remote, to preserve isolation checks")
 	}
 	name, _, _ := strings.Cut(remote, ":")
-	// Upstream fstests discovers testserver fixtures relative to the rclone
-	// source tree, even when the selected remote needs no local test server.
-	t.Chdir("../../../third_party/rclone")
+	useRcloneTestDir(t)
 	fstest.Initialise()
 	typ, found := config.FileGetValue(name, "type")
 	if !found || typ != "sjtu" {
 		t.Fatal("named remote must exist and have type sjtu; missing config is a failure")
 	}
 	fstests.Run(t, &fstests.Opt{RemoteName: remote, NilObject: (*sjtu.Object)(nil)})
+}
+
+// fstests discovers testserver fixtures relative to the rclone source tree.
+func useRcloneTestDir(t *testing.T) {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/rclone/rclone").Output()
+	if err != nil {
+		t.Fatalf("locate rclone module: %v", err)
+	}
+	t.Chdir(strings.TrimSpace(string(out)))
 }

@@ -44,7 +44,7 @@ rules.append({'id':'hold-cross-confirm','host':'pan.sjtu.edu.cn:443','method':'P
 def control(*args):
     subprocess.run(['python3',str(ROOT/'scripts/finder/fault-control.py'),*map(str,args)],check=True,timeout=30)
 def events():
-    command=['docker','compose','-f',str(ROOT/'docker-compose.yml'),'-f',str(ROOT/'docker-compose.doh.yml'),'exec','-T','fault-proxy','curl','--fail','--silent','--max-time','5','http://127.0.0.1:8788/events']
+    command=['docker','compose','-f',str(ROOT/'docker-compose.yml'),'exec','-T','fault-proxy','curl','--fail','--silent','--max-time','5','http://127.0.0.1:8788/events']
     return json.loads(subprocess.check_output(command,timeout=15))
 state=ROOT/'.state'/Path(env['TBOX_STATE_DIR']).name
 def records():

@@ -6,7 +6,6 @@ if [ "$(uname -s)" != Darwin ]; then
   echo 'This build requires macOS and its native Xcode SDK' >&2
   exit 1
 fi
-sh "$project_dir/scripts/rclone-patches.sh" --check
 xcrun --find clang >/dev/null
 xcrun --show-sdk-path >/dev/null
 build_cache=${TBOX_BUILD_CACHE:-"$project_dir/.state/native-build"}

@@ -609,7 +609,7 @@
       "preconditions": "verification.md section 2; isolated fixture root; single-controlled-client-v1: one managed service and no external writers except explicit defensive read-change probe; single-controlled-client-v1: one managed service and no external writers except explicit defensive read-change probe",
       "user_action": "Finder 替换文件、复制目录；协议层设置 Overwrite",
       "branch": "目标不存在",
-      "expected": "完整复制；F 拒绝覆盖；安全保存不先删旧版导致丢失",
+      "expected": "完整复制；F 拒绝覆盖；COPY 和 MOVE 允许先删除旧目标",
       "api_support_roles": [
         "setup",
         "external-event",
@@ -644,7 +644,7 @@
       "preconditions": "verification.md section 2; isolated fixture root; single-controlled-client-v1: one managed service and no external writers except explicit defensive read-change probe; single-controlled-client-v1: one managed service and no external writers except explicit defensive read-change probe",
       "user_action": "Finder 替换文件、复制目录；协议层设置 Overwrite",
       "branch": "目标已存在，Overwrite 缺省/T/F；文件目录冲突",
-      "expected": "完整复制；F 拒绝覆盖；安全保存不先删旧版导致丢失",
+      "expected": "完整复制；F 拒绝覆盖；COPY 和 MOVE 允许先删除旧目标",
       "api_support_roles": [
         "setup",
         "external-event",

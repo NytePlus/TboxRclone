@@ -120,3 +120,28 @@ func TestWebDAVInterruptedStream(t *testing.T) {
 		t.Fatal("retry did not publish exactly one complete file")
 	}
 }
+
+func TestWebDAVCloudUnauthorized(t *testing.T) {
+	f := streamFS(t, newContractSMH(t), "simple")
+	var attempts atomic.Int32
+	observeRequests(f, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+		if r.Method == http.MethodPut && r.URL.Query().Has("filesize") {
+			attempts.Add(1)
+			return apiResponse(r, http.StatusUnauthorized, "denied")
+		}
+		return next.RoundTrip(r)
+	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPut, startDAV(t, f)+"/auth.bin", strings.NewReader("body"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := http.Client{Timeout: 20 * time.Second}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if attempts.Load() != 1 || res.StatusCode != http.StatusForbidden || res.Header.Get("WWW-Authenticate") != "" {
+		t.Fatalf("cloud PUT attempts=%d, WebDAV status=%d, challenge=%q", attempts.Load(), res.StatusCode, res.Header.Get("WWW-Authenticate"))
+	}
+}

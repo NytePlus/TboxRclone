@@ -14,7 +14,7 @@ Compose 和 macOS 启动脚本默认读写超时均为 4 小时。可分别用 `
 
 ## 本地结果
 
-使用独立 Compose 项目 tbox23，禁用依赖宿主 Git 元数据的容器入口，先在宿主执行 `sh scripts/rclone-patches.sh --apply` 和 `--check`。Go 1.26，GOMAXPROCS=4。执行 `go test -race ./...`、`go vet ./...`、性能脚本单测和源码行数检查。
+使用独立 Compose 项目 tbox23，禁用依赖宿主 Git 元数据的容器入口，当时在宿主应用并检查补丁。Go 1.26，GOMAXPROCS=4。执行 `go test -race ./...`、`go vet ./...`、性能脚本单测和源码行数检查。
 
 rclone HTTP 服务模拟 PUT 提交 200 ms。写超时 50 ms 时提交完成但客户端 EOF，3 s 时收到 201。未复现原请求的完整网络环境。
 

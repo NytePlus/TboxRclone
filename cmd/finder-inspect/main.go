@@ -28,6 +28,7 @@ func run() error {
 	spaceFile := flag.String("space-file", "/secrets/space.json", "SMH library and space JSON")
 	tokenFile := flag.String("token-file", "/secrets/user-token", "SMH user token file")
 	maxDepth := flag.Int("max-depth", -1, "maximum directory recursion depth; -1 is unlimited")
+	recycled := flag.String("recycled-file", "", "check a single isolated file in the recycle bin without restoring it")
 	file := flag.String("file", "", "read only this relative file in full; not a directory inventory")
 	timeout := flag.Duration("timeout", 2*time.Minute, "deadline for the entire inspection, including all ranges")
 	flag.Parse()
@@ -44,6 +45,10 @@ func run() error {
 		return fmt.Errorf("isolated cloud directory required")
 	}
 	root := flag.Arg(0)
+	if *recycled != "" && (*file != "" || !strings.HasPrefix(root, "codex-api-lab/ops-") ||
+		smh.ValidatePath(root) != nil || smh.ValidatePath(*recycled) != nil) {
+		return fmt.Errorf("recycle check requires an isolated ops root and a relative path")
+	}
 	var ids struct {
 		Library string `json:"libraryId"`
 		Space   string `json:"spaceId"`
@@ -64,6 +69,14 @@ func run() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
+	if *recycled != "" {
+		p := root + "/" + *recycled
+		id, size, err := c.RecycledFile(ctx, p)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"path": p, "recycled_item_id": id, "size": size})
+	}
 	files := map[string]any{}
 	dirs := []string{}
 	readFile := func(n string) error {

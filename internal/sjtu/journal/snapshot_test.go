@@ -77,3 +77,69 @@ func TestRecordsConcurrentReplacement(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestDeleteReceiptsAndPendingChecks(t *testing.T) {
+	s := store(t)
+	s.WriteRoot = "root"
+	for _, path := range []string{"root", "else", "root/../escape"} {
+		if _, err := s.BeginDelete(t.Context(), "scope", path, true, "", 0); err == nil {
+			t.Fatal("unprotected deletion", path)
+		}
+	}
+	for _, state := range []string{"Rejected", "Committed"} {
+		r, err := s.BeginDelete(t.Context(), "scope", "root/dir", true, "", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, pending := range []string{"DeleteSent", "DeleteUnknown"} {
+			r.State = pending
+			if err := s.Save(r); err != nil {
+				t.Fatal(err)
+			}
+			if !errors.Is(s.Pending("scope", "root/dir/item"), ErrPending) {
+				t.Fatal("unprotected child")
+			}
+			if !errors.Is(s.PendingSubtree("scope", "root"), ErrPending) {
+				t.Fatal("unprotected parent")
+			}
+			if err := s.Pending("scope", "root/other"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.State = state
+		if err := s.Save(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PendingSubtree("scope", "root"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(filepath.Join(s.Dir, r.ID+".json")); !os.IsNotExist(err) {
+			t.Fatal("receipt in pending scan")
+		}
+	}
+	records, err := s.Records()
+	if err != nil || len(records) != 2 {
+		t.Fatal("missing receipts", err)
+	}
+}
+
+func TestDeleteInterruptedBeforeArchive(t *testing.T) {
+	s := store(t)
+	s.WriteRoot = "root"
+	r, err := s.BeginDelete(t.Context(), "scope", "root/file", false, "original", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.syncDirectory = func(string) error { return errors.New("interrupted after rename") }
+	r.State = "Committed"
+	if err := s.Save(r); err == nil {
+		t.Fatal("lost sync failure")
+	}
+	records, err := s.Records()
+	if err != nil || len(records) != 1 || records[0].State != "Committed" {
+		t.Fatal("lost terminal record", err)
+	}
+	if err := s.Pending("scope", "root/file"); err != nil {
+		t.Fatal(err)
+	}
+}

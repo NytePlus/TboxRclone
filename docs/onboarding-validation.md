@@ -28,7 +28,7 @@
 
 ```sh
 TBOX_BINARY="$BIN" go test -race -count=1 scripts/ci/testdata/remotes_test.go
-(cd third_party/rclone && go build -o "$OLDPWD/.state/davclient" ../../scripts/ci/testdata/davclient.go)
+go build -o .state/davclient scripts/ci/testdata/davclient.go
 python3 scripts/ci/webdav_smoke.py "$BIN" .state/davclient
 ```
 

@@ -15,9 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/ownership"
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/nyte/TboxRclone/internal/testkit/faultproxy"
 )
@@ -58,12 +56,11 @@ func TestLiveMoveProcessDeath(t *testing.T) {
 	pattern := "^TestLiveMoveResponseLoss$/^new$"
 	overwrite := os.Getenv("TBOX_MOVE_DEATH_OVERWRITE") == "1"
 	directory := os.Getenv("TBOX_MOVE_FAULT_DIRECTORY") == "1"
-	operation := "move"
 	if directory {
 		if overwrite {
 			t.Fatal("directory overwrite is not supported")
 		}
-		pattern, operation = "^TestLiveMoveResponseLoss$/^directory$", "dirmove"
+		pattern = "^TestLiveMoveResponseLoss$/^directory$"
 	}
 	if overwrite {
 		pattern = "^TestLiveMoveResponseLoss$/^overwrite$"
@@ -94,10 +91,8 @@ func TestLiveMoveProcessDeath(t *testing.T) {
 		ReadyVerified     bool               `json:"child_verified_before_kill"`
 		ParentVerified    bool               `json:"parent_verified_before_kill"`
 		Signal            string             `json:"signal"`
-		StateBefore       string             `json:"state_after_kill"`
-		StateAfter        string             `json:"state_after_reconcile"`
-		PendingBoth       bool               `json:"pending_both_after_kill"`
-		BackupMatches     bool               `json:"backup_matches"`
+		Refreshed         bool               `json:"cloud_verified_after_restart"`
+		UploadsOnly       bool               `json:"only_upload_records"`
 		NewOwner          bool               `json:"new_process_claimed_ownership"`
 		MutationsBefore   int                `json:"move_requests_before_kill"`
 		MutationsRecovery int                `json:"mutation_attempts_during_recovery"`
@@ -199,59 +194,15 @@ waiting:
 		t.Fatal(err)
 	}
 	report.NewOwner = true
-	s, err := journal.Open(state)
-	if err != nil {
+	checkMoveJournal(t, state, root+"/"+child.Fixture)
+	report.UploadsOnly = true
+	if err = verifyLiveMoveOutcome(ctx, c, source, target, payload, directory); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	records, err := s.Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var record *journal.Record
-	for i := range records {
-		if records[i].Kind == operation && records[i].Path == target {
-			if record != nil {
-				t.Fatal("duplicate move record")
-			}
-			record = &records[i]
-		}
-	}
-	if record == nil {
-		t.Fatal("missing move intent")
-	}
-	report.StateBefore = record.State
-	if record.State != "MoveSent" {
-		t.Fatal("wrong crash boundary", record.State)
-	}
-	report.PendingBoth = errors.Is(s.Pending(record.Scope, source), journal.ErrPending) && errors.Is(s.Pending(record.Scope, target), journal.ErrPending)
-	if directory {
-		report.PendingBoth = report.PendingBoth && errors.Is(s.Pending(record.Scope, source+"/child"), journal.ErrPending) && errors.Is(s.Pending(record.Scope, target+"/child"), journal.ErrPending)
-	}
-	if !report.PendingBoth {
-		t.Fatal("reservations lost")
-	}
-	backup, err := s.Data(record)
-	if err != nil {
-		t.Fatal(err)
-	}
-	report.BackupMatches = liveMoveBackupMatches(backup, payload, directory)
-	backup.Close()
-	if !report.BackupMatches {
-		t.Fatal("backup lost")
-	}
-	if err = recovery.Reconcile(ctx, s, c, record); err != nil {
-		t.Fatal(err)
-	}
-	report.StateAfter = record.State
+	report.Refreshed = true
 	report.MutationsRecovery = guard.rejected
-	if record.State != "Committed" || guard.rejected != 0 {
-		t.Fatal("recovery not read-only committed")
-	}
-	for _, p := range []string{source, target} {
-		if err = s.Pending(record.Scope, p); err != nil {
-			t.Fatal(err)
-		}
+	if guard.rejected != 0 {
+		t.Fatal("restart attempted a mutation")
 	}
 	report.Pass = true
 }

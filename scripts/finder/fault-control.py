@@ -11,8 +11,7 @@ p.add_argument('action', choices=['events', 'rules', 'release'])
 p.add_argument('value', help='new event output, rule JSON file, or held request ID')
 p.add_argument('--drop', action='store_true', help='drop a held response instead of forwarding it')
 a = p.parse_args()
-command = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.yml'),
-           '-f', str(ROOT / 'docker-compose.doh.yml'), 'exec', '-T', 'fault-proxy',
+command = ['docker', 'compose', '-f', str(ROOT / 'docker-compose.yml'), 'exec', '-T', 'fault-proxy',
            'curl', '--fail', '--silent', '--show-error', '--max-time', '15']
 body = None
 if a.action == 'events':

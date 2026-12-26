@@ -11,7 +11,6 @@ EXCLUDED_PREFIXES = {
     Path(".git"),
     Path(".state"),
     Path("evidence"),
-    Path("third_party/rclone"),
 }
 
 
@@ -36,4 +35,4 @@ if oversized:
         print(f"{relative}: {lines} lines exceeds {LIMIT}", file=sys.stderr)
     raise SystemExit(1)
 
-print(f"source_layout_ok max_lines={LIMIT} excluded=third_party/rclone,generated-state,evidence")
+print(f"source_layout_ok max_lines={LIMIT} excluded=generated-state,evidence")

@@ -75,7 +75,7 @@ func (r *ownedReader) Close() error {
 	return r.err
 }
 
-// Bound complete mutation lifetimes (spool/backup through reconciliation), not
+// Bound complete mutation lifetimes (upload verification or native task completion), not
 // individual parts. The configured limit is shared by one cloud space.
 const MaxActiveMutations = defaults.MaxActiveMutations
 

@@ -11,7 +11,6 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = [
     "docker", "compose", "-f", str(ROOT / "docker-compose.yml"),
-    "-f", str(ROOT / "docker-compose.doh.yml"),
 ]
 
 
@@ -55,6 +54,7 @@ def snapshot(output: Path) -> None:
             "TBOX_LOG_LEVEL": environment.get("RCLONE_LOG_LEVEL", "NOTICE"),
             "TBOX_LAB_OVERWRITE": environment.get("RCLONE_SJTU_LAB_OVERWRITE", "false"),
             "TBOX_LAB_DELETE": environment.get("RCLONE_SJTU_LAB_DELETE", "false"),
+            "TBOX_LAB_PURGE": environment.get("RCLONE_SJTU_LAB_PURGE", "false"),
             "TBOX_LAB_MOVE": environment.get("RCLONE_SJTU_LAB_MOVE", "false"),
         }
     output.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n")
@@ -68,6 +68,7 @@ def restore(source: Path) -> None:
     values = state.get("compose_environment")
     if not isinstance(values, dict) or not values.get("TBOX_LAB_REMOTE"):
         raise SystemExit("invalid live-service snapshot")
+    environment["TBOX_LAB_PURGE"] = "false"
     environment.update({str(key): str(value) for key, value in values.items()})
     subprocess.run(
         COMPOSE + ["--profile", "live", "up", "-d", "--force-recreate", "webdav"],

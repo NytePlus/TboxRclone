@@ -1,10 +1,12 @@
 # SFTP 与 S3 互传和中断测试
 
-## 无补丁上游对照与当前结论
+当前已移除 WebDAV 流式覆盖缓冲。SFTP 大文件覆盖中断后允许旧文件缺失，仍要求拒绝短流、不留下残缺文件。以下数据是历史对照。
+
+## 无补丁上游对照
 
 基准取自子模块锁定的 `b93b73bcb08fc981fac11b24218aaf205eb0c656`。用 git archive 导出原始源码，核对 2633 个文件后单独编译。Linux arm64 回环实验固定用该程序提供 SFTP 和 S3，切换 WebDAV 服务和 copyto 客户端。未使用真实 Finder 或云账户。WebDAV 关闭 VFS 缓存。每组 4 个长度分别为 5、102400、1048593、6291473 字节。分块请求的 X-Expected-Entity-Length 或普通请求的 Content-Length 比实际多 94 字节，后者在发送后半关闭 TCP 写端。每次检查底层文件，不能只检查 HTTP 状态。
 
-| 对已有文件的操作 | 纯上游 | 原 0001、0003 至 0006 | 当前版本 |
+| 对已有文件的操作 | 纯上游 | 原 0001、0003 至 0006 | 当时版本 |
 |---|---|---|---|
 | 分块 PUT → SFTP | 201，4 次仅留前缀 | 400，两轮分别丢失 2、3 个文件 | 400，全部保留旧内容 |
 | 短请求体 → SFTP | 405，4 次仅留前缀 | 405，两轮分别丢失 1、2 个文件 | 405，全部保留旧内容 |
@@ -14,18 +16,18 @@
 
 另在 macOS arm64 回环上做单项对照。仅应用 0003 与纯上游的 20 项记录完全一致。在 0003 上加入旧版 0001 后，两种中断各有 3 次 SFTP 文件消失。旧版 0001 引用了 0003 定义的 MoveOverwrites，因此两组均保留 0003。
 
-原有数据被截断在上游即可复现。SFTP 文件消失是本项目增加中断处理后出现的回归，复现受时序影响。当前 0001 仅对 WebDAV PUT、COPY 已有目标且后端声明 PartialUploads 的流式写入启用缓冲。超过内存阈值会占用服务端临时空间。最终向 SFTP 写入阶段的网络故障、磁盘写满及并发覆盖仍无原子性保证。通用 rcat 路径保持上游行为。
+原有数据被截断在上游即可复现。SFTP 文件消失是本项目增加中断处理后出现的回归，复现受时序影响。当时 0001 仅对 WebDAV PUT、COPY 已有目标且后端声明 PartialUploads 的流式写入启用缓冲。超过内存阈值会占用服务端临时空间。最终向 SFTP 写入阶段的网络故障、磁盘写满及并发覆盖仍无原子性保证。通用 rcat 路径保持上游行为。
 
 0007 仅回移上游 [575633c](https://github.com/rclone/rclone/commit/575633cf6cd0ec80f25a0c9bc97cf7f5644fa21e) 和 [dc98c21](https://github.com/rclone/rclone/commit/dc98c216f2c83653a83cc0ed20175bd42b174939)。另一个独立问题是 Rcat 初读时可能吞掉输入源显式返回的 io.ErrUnexpectedEOF，已单独提交 [rclone #10740](https://github.com/rclone/rclone/pull/10740)。它不覆盖已经进入流式上传的中断。
 
-当前版本的 20 项对照均保留旧内容。严格回归矩阵通过 43/43，WebDAV 矩阵通过 70/70。下列探针只记录观察值，不能代替上述两组门禁。将 NEW 设为容器可读的当前 Linux 可执行文件路径，在仓库根目录执行。
+当时版本的 20 项对照均保留旧内容。严格回归矩阵通过 43/43，WebDAV 矩阵通过 70/70。下列探针只记录观察值，不能代替上述两组门禁。将 NEW 设为容器可读的当前 Linux 可执行文件路径，在仓库根目录执行。
 
 ```sh
 set -eu
 : "${NEW:?set NEW to the Linux binary path}"
 mkdir -p .state
 LAB=$(mktemp -d .state/compare.XXXXXX)
-git -C third_party/rclone archive b93b73bcb08fc981fac11b24218aaf205eb0c656 | tar -x -C "$LAB"
+git -C "${RCLONE_UPSTREAM_DIR:?指定包含历史提交的 rclone 仓库路径}" archive b93b73bcb08fc981fac11b24218aaf205eb0c656 | tar -x -C "$LAB"
 (cd "$LAB" && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o vanilla .)
 for BIN in "$LAB/vanilla" "$NEW"; do
   docker compose -p tbox19compare run --rm --entrypoint python3 go-tests \
@@ -37,7 +39,7 @@ done
 
 Linux arm64 本地复测程序 SHA-256 为 `288e09485fa9d5dc5405da7ae8d179154b5af76e880e2a697954ea7dbffaa6a1`。沿用下述回环环境和 43 项测试矩阵，三轮 129 项次全部通过。提前结束的分块 PUT 均返回 400，旧文件完整且新文件未出现。6 MiB + 17 字节组增加正常重传并检查服务端完整内容。单文件不可变冲突必须返回非零并明确报告 immutable，两个后端均保留原内容。发布流程现在对解压的 Linux amd64 程序运行此脚本。
 
-补丁只处理输入阶段的失败。目标存在且后端声明 PartialUploads 时，大流先写入服务主机临时目录，完整接收后再调用 Put。需要足够的临时空间。最终 Put 遇到 SSH 断线、服务端写满或并发外部写入时，仍无法保证原子替换。不要把本次结果外推到这些场景。
+以下为移除缓冲保护前的实验。目标存在且后端声明 PartialUploads 时，大流先写入服务主机临时目录，完整接收后再调用 Put。需要足够的临时空间。最终 Put 遇到 SSH 断线、服务端写满或并发外部写入时，仍无法保证原子替换。不要把本次结果外推到这些场景。
 
 ## 修复前基线
 

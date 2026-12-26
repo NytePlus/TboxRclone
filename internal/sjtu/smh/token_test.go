@@ -133,6 +133,10 @@ func TestTokenUnauthorizedWriteNotReplayed(t *testing.T) {
 	if !IsStatus(e, 401) || writes.Load() != 1 || refresh.Load() != 1 {
 		t.Fatal("write replayed", e, writes.Load(), refresh.Load())
 	}
+	var remote *Error
+	if !errors.As(e, &remote) || remote.HTTPStatus() != http.StatusForbidden {
+		t.Fatal("cloud authentication failure must not challenge the WebDAV client", e)
+	}
 	if _, e = c.Info(context.Background(), "test"); e != nil {
 		t.Fatal(e)
 	}

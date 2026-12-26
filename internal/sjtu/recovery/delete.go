@@ -16,11 +16,19 @@ func reconcileDelete(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	if !smh.PathWithinRoot(r.WriteRoot, r.Path) {
 		return errors.New("delete recovery path is outside its configured remote root")
 	}
-	if r.State == "Committed" {
+	switch r.State {
+	case "Committed", "Rejected":
 		return nil
 	}
 	if r.State != "DeleteSent" && r.State != "DeleteUnknown" {
 		return errors.New("delete has no submitted intent")
+	}
+	if r.TaskID != "" {
+		result, err := c.WaitTask(ctx, smh.Identifier(r.TaskID))
+		if err != nil && !errors.Is(err, smh.ErrTaskFailed) {
+			return errors.Join(smh.ErrUnknown, err)
+		}
+		return FinishDelete(s, r, result, err)
 	}
 	_, err := c.Info(ctx, r.Path)
 	if !smh.IsStatus(err, 404) {
@@ -29,11 +37,30 @@ func reconcileDelete(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 		}
 		return errors.New("delete target still exists or was recreated; refusing replay")
 	}
-	old := r.State
-	r.State = "Committed"
-	if err = s.Save(r); err != nil {
-		r.State = old
-		return err
+	return finishDelete(s, r, "Committed", r.RecycledID, nil)
+}
+
+// FinishDelete records the outcome of the original submission or its task.
+// A transport or protocol failure never releases the reservation.
+func FinishDelete(s *journal.Store, r *journal.Record, result smh.Result, err error) error {
+	if err == nil {
+		err = result.CheckTrash()
 	}
-	return nil
+	state := "Committed"
+	if errors.Is(err, smh.ErrUnknown) {
+		state = "DeleteUnknown"
+	} else if err != nil {
+		state = "Rejected"
+	}
+	return finishDelete(s, r, state, string(result.RecycledID), err)
+}
+
+func finishDelete(s *journal.Store, r *journal.Record, state, receipt string, err error) error {
+	next := *r
+	next.State, next.RecycledID = state, receipt
+	if saveErr := s.Save(&next); saveErr != nil {
+		return errors.Join(smh.ErrUnknown, err, saveErr)
+	}
+	*r = next
+	return err
 }

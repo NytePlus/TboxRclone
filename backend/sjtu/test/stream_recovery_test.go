@@ -112,3 +112,44 @@ func TestUnsafeCapabilitySettingsRejected(t *testing.T) {
 		}
 	}
 }
+
+// WebDAV may buffer input before the backend runs. The backend must still
+// reject oversize streams without publishing or removing the previous object.
+func TestWebDAVBackendUploadLimit(t *testing.T) {
+	for _, framing := range []string{"standard", "sequential", "unknown", "buffered"} {
+		t.Run(framing, func(t *testing.T) {
+			sim := newContractSMH(t)
+			sim.seedFile("file", "old", "")
+			f := capabilityFS(t, sim, configmap.Simple{"max_upload": "4B", "max_spool": "16B", "upload_mode": "multipart"})
+			var writes atomic.Int32
+			observeRequests(f, func(r *http.Request, next http.RoundTripper) (*http.Response, error) {
+				if r.Method != "GET" && r.Method != "HEAD" {
+					writes.Add(1)
+				}
+				return next.RoundTrip(r)
+			})
+			data := strings.Repeat("a", 2<<20)
+			if framing == "buffered" {
+				data = "12345"
+			}
+			req, err := http.NewRequestWithContext(t.Context(), "PUT", startDAV(t, f)+"/file", strings.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if framing == "sequential" || framing == "unknown" {
+				req.ContentLength = -1
+			}
+			if framing == "sequential" {
+				req.Header.Set("X-Expected-Entity-Length", "2097152")
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 413 || writes.Load() != 0 || readContents(t, f, "file") != "old" {
+				t.Fatal("oversize PUT", resp.StatusCode, writes.Load())
+			}
+		})
+	}
+}

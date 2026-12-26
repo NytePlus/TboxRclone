@@ -9,7 +9,7 @@ mkdir "$1"
 report=$(CDPATH= cd -- "$1" && pwd)
 case "$report" in "$root"/evidence/reports/*) ;; *) echo 'report directory must be below evidence/reports' >&2; exit 2;; esac
 relative=${report#"$root"/}
-compose() { docker compose -f docker-compose.yml -f docker-compose.doh.yml "$@"; }
+compose() { docker compose -f docker-compose.yml "$@"; }
 result=0
 run_check() {
   name=$1
@@ -20,9 +20,11 @@ run_check() {
   cat "$report/$name.log"
   if [ "$code" -ne 0 ]; then result=1; fi
 }
-run_check patch sh scripts/rclone-patches.sh --check
-run_check patch-replay python3 scripts/check-rclone-patch-replay.py
+run_check modules compose run --rm go-tests sh -ec 'go mod download && go mod verify'
 run_check layout python3 scripts/quality/check_source_layout.py
+run_check rclone-regressions compose run --rm go-tests go test -race -count=1 -timeout=12m \
+  -run '^Test(CopyDirectoryBoundaries|CopyPreDeletesTarget|CopySourceFailure|DeferredRead|MovePreDeletesDestination|MoveOverwritePreDeletesTarget|NativeDirectoryMove|PropfindBounded|Put|ReadMetadata|ReadOpen|StreamingPut|WebDAV)' \
+  github.com/rclone/rclone/cmd/serve/webdav github.com/rclone/rclone/fs/operations github.com/rclone/rclone/vfs
 run_check rclone-backend-contract compose run --rm go-tests go test ./backend/sjtu/test -run '^TestBackendContract$' -count=1
 run_check race compose run --rm go-tests go test -race ./...
 run_check vet compose run --rm go-tests go vet ./...

@@ -38,8 +38,7 @@ def run(phase, command, output=None):
             'elapsed_seconds': time.monotonic() - start, 'exit_code': code}, indent=2) + '\n')
 
 def content():
-    run('cloud', ['docker', 'compose', '-f', 'docker-compose.yml', '-f',
-        'docker-compose.doh.yml', 'run', '--rm', '-v', str(ROOT / '.secrets') + ':/secrets:ro',
+    run('cloud', ['docker', 'compose', '-f', 'docker-compose.yml', 'run', '--rm', '-v', str(ROOT / '.secrets') + ':/secrets:ro',
         'go-tests', 'go', 'run', './cmd/finder-inspect',
         *([meta['remote_root']+'/'+meta['filename']] if meta.get('tree') else
           ['--file',meta['filename'],meta['remote_root']])], out / 'cloud.json')

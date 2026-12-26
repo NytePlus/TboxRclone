@@ -3,23 +3,20 @@ package sjtu
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path"
 	"strings"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/cloudpath"
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/rclone/rclone/fs"
-	"github.com/rclone/rclone/fs/fserrors"
 )
 
 // Copy may return ErrorCantCopy only before dispatch, since rclone interprets
 // that sentinel as permission to download and re-upload the file.
 func (f *Fs) Copy(ctx context.Context, src fs.Object, remote string) (fs.Object, error) {
 	old, ok := src.(*Object)
-	if !ok || old == nil || old.Backend == nil || !f.canCopyFrom(old.Backend) {
+	if !ok || old == nil || old.Backend == nil || !f.sameWriteSpace(old.Backend) {
 		return nil, fs.ErrorCantCopy
 	}
 	o, err := f.copyFile(ctx, old, remote)
@@ -27,22 +24,6 @@ func (f *Fs) Copy(ctx context.Context, src fs.Object, remote string) (fs.Object,
 		return nil, noMutationRetry(err)
 	}
 	return o, nil
-}
-
-func noMutationRetry(err error) error {
-	return fserrors.NoRetryError(fserrors.NoLowLevelRetryError(err))
-}
-
-func (f *Fs) canCopyFrom(src *Fs) bool {
-	if !f.Opt.LabWrites || !src.Opt.LabWrites || f.Client == nil || src.Client == nil ||
-		f.Client.Endpoint != src.Client.Endpoint || f.Client.Library != src.Client.Library ||
-		f.Client.Space != src.Client.Space || f.Opt.StateDir != src.Opt.StateDir ||
-		f.Opt.Enc != src.Opt.Enc {
-		return false
-	}
-	root, err := f.writeRoot()
-	other, otherErr := src.writeRoot()
-	return err == nil && otherErr == nil && root != "" && root == other
 }
 
 func (f *Fs) copyFile(ctx context.Context, old *Object, remote string) (fs.Object, error) {
@@ -66,22 +47,11 @@ func (f *Fs) copyFile(ctx context.Context, old *Object, remote string) (fs.Objec
 		return nil, errors.New("copy requires two distinct files below the write root")
 	}
 
-	release, err := f.AcquirePaths(AccessRequest{Path: source}, AccessRequest{Path: target, Write: true})
+	release, err := f.acquireNative(ctx, AccessRequest{Path: source}, AccessRequest{Path: target, Write: true})
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	session, err := f.BeginMutation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer session.Close()
-	for _, p := range []string{source, target} {
-		if err = session.Store.PendingSubtree(session.Scope, p); err != nil {
-			return nil, err
-		}
-	}
-
 	current, err := f.Client.Info(ctx, source)
 	if err != nil {
 		return nil, mapped(err, fs.ErrorObjectNotFound)
@@ -117,18 +87,15 @@ func (f *Fs) copyFile(ctx context.Context, old *Object, remote string) (fs.Objec
 	if err = f.mkdirCloudPath(ctx, path.Dir(target)); err != nil {
 		return nil, err
 	}
-	s := session.Store
-	r, err := s.BeginCopy(ctx, session.Scope, source, target, current.ETag, string(current.CRC64), int64(current.Size), overwrite)
-	if err != nil {
-		return nil, err
-	}
-	sub, submitErr := f.Client.CopyFile(ctx, source, target, overwrite)
-	item, err := recovery.FinishRemote(ctx, s, f.Client, r, sub, submitErr)
-	if err != nil {
-		if smh.IsStatus(err, 409) {
+	if err := f.Client.CopyFile(ctx, source, target, overwrite); err != nil {
+		if smh.IsStatus(err, 409) && !errors.Is(err, smh.ErrUnknown) {
 			err = errors.Join(os.ErrExist, err)
 		}
-		return nil, fmt.Errorf("copy operation %s (%s): %w", r.ID, r.State, err)
+		return nil, err
+	}
+	item, err := f.Client.CopyInfo(ctx, target, current.ETag, string(current.CRC64), int64(current.Size))
+	if err != nil {
+		return nil, errors.Join(smh.ErrUnknown, err)
 	}
 	return &Object{Backend: f, RemotePath: remote, Item: item}, nil
 }

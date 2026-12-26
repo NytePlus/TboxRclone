@@ -30,7 +30,7 @@ compose() {
   TBOX_LAB_REMOTE="sjtu:$remote" TBOX_STATE_DIR="$state_container" \
   TBOX_OWNERSHIP_DIR="$ownership_container" \
   TBOX_FAULT_HOSTS='pan.sjtu.edu.cn:443,s3pan.jcloud.sjtu.edu.cn:443,s3pan1.jcloud.sjtu.edu.cn:443,s3pan2.jcloud.sjtu.edu.cn:443,s3pan3.jcloud.sjtu.edu.cn:443,s3pan4.jcloud.sjtu.edu.cn:443' \
-  docker compose -f "$root/docker-compose.yml" -f "$root/docker-compose.doh.yml" "$@"
+  docker compose -f "$root/docker-compose.yml" "$@"
 }
 restore() {
   if [ -n "$upload_pid" ]; then kill "$upload_pid" 2>/dev/null || true; wait "$upload_pid" 2>/dev/null || true; fi
@@ -51,7 +51,7 @@ fixture_size=$(wc -c < "$work/fixture.bin" | tr -d ' ')
 # The normal and fault services share the cloud-space ownership registry, so
 # only one managed service may run at a time. The EXIT trap restores the exact
 # captured remote, state, ownership, spool, lab-policy and base URL.
-docker compose -f "$root/docker-compose.yml" -f "$root/docker-compose.doh.yml" --profile live stop webdav >/dev/null
+docker compose -f "$root/docker-compose.yml" --profile live stop webdav >/dev/null
 compose --profile faults up -d fault-proxy webdav-faults
 
 attempt=0

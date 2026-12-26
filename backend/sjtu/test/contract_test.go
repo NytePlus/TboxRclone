@@ -489,7 +489,7 @@ func TestBackendContract(t *testing.T) {
 	for k, v := range values {
 		extra = append(extra, fstests.ExtraConfigItem{Name: name, Key: k, Value: v})
 	}
-	t.Chdir("../../../third_party/rclone")
+	useRcloneTestDir(t)
 	fstests.Run(t, &fstests.Opt{
 		RemoteName:  name + ":codex-api-lab/local-contract",
 		NilObject:   (*sjtu.Object)(nil),

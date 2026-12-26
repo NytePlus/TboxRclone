@@ -31,14 +31,13 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Keep patch and source bytes intact on Windows
+      - name: Keep source bytes intact on Windows
         if: runner.os == 'Windows'
         run: |
           git config --global core.autocrlf false
           git config --global core.longpaths true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           persist-credentials: false
       - name: Prepare pinned modules and tooling
         id: prepare
@@ -47,9 +46,9 @@ jobs:
         run: |
           set -o pipefail
           go test -race -count=1 -timeout=12m -v \
-            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDeleteNeverPurges|WebDAVStreamUpload|WebDAVInterruptedStream)$' \
+            -run '^Test(BackendContract|AboutCLI|WebDAVMetadataMimeType|WebDAVDirectoryDelete|WebDAVCrossTypeOverwrite|WebDAVDirectoryOverwrite|WebDAVStreamUpload|WebDAVInterruptedStream|WebDAVCloudUnauthorized)$' \
             ./backend/sjtu/test ./cmd/tboxrclone 2>&1 | tee test-results/contract.log
-          for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDeleteNeverPurges TestWebDAVStreamUpload TestWebDAVInterruptedStream; do
+          for test_name in TestBackendContract TestAboutCLI TestWebDAVMetadataMimeType TestWebDAVDirectoryDelete TestWebDAVCrossTypeOverwrite TestWebDAVDirectoryOverwrite TestWebDAVStreamUpload TestWebDAVInterruptedStream TestWebDAVCloudUnauthorized; do
             grep -F -- "--- PASS: $test_name (" test-results/contract.log
           done
           for capability in FsCopy FsPurge FsPurgeRoot ObjectAbout ObjectMimeType; do
@@ -61,27 +60,27 @@ jobs:
           set -o pipefail
           go build -o "$RUNNER_TEMP/tboxrclone-ci.exe" ./cmd/tboxrclone 2>&1 | tee test-results/build.log
           python scripts/ci/webdav_smoke.py "$RUNNER_TEMP/tboxrclone-ci.exe" 2>&1 | tee test-results/http.log
-      - name: Patched WebDAV and VFS packages
+      - name: Fork WebDAV and VFS packages
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           set -o pipefail
-          (cd third_party/rclone && go test -race -count=1 -timeout=12m -v ./cmd/serve/webdav ./vfs) 2>&1 | tee test-results/vfs.log
+          go test -race -count=1 -timeout=12m -v github.com/rclone/rclone/cmd/serve/webdav github.com/rclone/rclone/vfs 2>&1 | tee test-results/vfs.log
           if [[ "$RUNNER_OS" == Linux ]]; then
-            grep -F -- '--- PASS: TestWebDAVPartialOverwrite (' test-results/vfs.log
+            grep -F -- '--- PASS: TestStreamingPutCancellation (' test-results/vfs.log
           fi
           for test_name in TestPropfindBoundedListingsAndFreshNextRequest TestReadMetadataErrorStatus \
-                           TestReadOpenFailureDoesNotSendSuccess TestDeferredReadHeadersPreserveBodylessResponses \
-                           TestReadHandleChecksCapturedHash TestReadHandleKeepsCapturedObject; do
+                           TestReadOpenFailureDoesNotSendSuccess TestDeferredReadHeadersPreserveBodylessResponses; do
             grep -F -- "--- PASS: $test_name (" test-results/vfs.log
           done
       - name: Streaming and immutable overwrite regressions
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           set -o pipefail
-          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(Rcat|CopyFileImmutable|MoveFileImmutable)' ./fs/operations) 2>&1 | tee test-results/rcat.log
+          go test -race -count=1 -timeout=10m -v -run '^Test(Rcat|CopyFileImmutable|MoveFileImmutable|MovePreDeletesDestination|NativeDirectoryMoveErrorDoesNotFallBack)' github.com/rclone/rclone/fs/operations 2>&1 | tee test-results/rcat.log
           # CopyDest requires server-side copy, which the local backend may lack.
-          (cd third_party/rclone && go test -race -count=1 -timeout=10m -v -run '^Test(CopyFile|Sync)CopyDestImmutable$' ./fs/operations ./fs/sync -remote=:memory:) 2>&1 | tee -a test-results/rcat.log
-          for name in TestRcatInputFailurePreservesDestination TestCopyFileImmutable TestMoveFileImmutable TestCopyFileCopyDestImmutable TestSyncCopyDestImmutable; do
+          go test -race -count=1 -timeout=10m -v -run '^Test(CopyFile|Sync)CopyDestImmutable$' github.com/rclone/rclone/fs/operations github.com/rclone/rclone/fs/sync -remote=:memory: 2>&1 | tee -a test-results/rcat.log
+          for name in TestMovePreDeletesDestination TestNativeDirectoryMoveErrorDoesNotFallBack \
+                      TestRcatInputFailurePreservesDestination TestCopyFileImmutable TestMoveFileImmutable TestCopyFileCopyDestImmutable TestSyncCopyDestImmutable; do
             grep -F -- "--- PASS: $name (" test-results/rcat.log
           done
       - name: Archive integration results even on failure

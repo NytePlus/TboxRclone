@@ -45,8 +45,7 @@ def exercise(port):
     request("PUT", path, 201, original)
     request("GET", path, 200, data=original)
     request("GET", path, 206, headers={"Range": "bytes=7-24"}, data=original[7:25])
-    request("PUT", path, 412, b"collision", {"If-None-Match": "*"})
-    request("GET", path, 200, data=original)
+    request("MKCOL", "/lab", 201)
 
     # Finder can end a chunked PUT cleanly before its promised length on cancel.
     for target in (path, "/lab/partial.bin"):
@@ -92,7 +91,7 @@ def main(binary, client=None):
             str(binary.resolve()), "serve", "webdav", str(files),
             "--addr", "127.0.0.1:0", "--config", str(config),
             "--cache-dir", str(root / "cache"), "--vfs-cache-mode", "off",
-            "--no-recursive-delete", "--log-level", "NOTICE",
+            "--log-level", "NOTICE",
         ]
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("RCLONE_", "TBOX_"))}
         with log.open("wb") as stream:

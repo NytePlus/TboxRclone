@@ -19,16 +19,16 @@ docker compose --profile faults up -d webdav-faults
 
 缺少签名数据域名时代理会拒绝该连接，不能当作“数据面故障覆盖通过”。更改 allowlist 或重启代理后 CA 会变化，必须重启 `webdav-faults`，避免继续使用旧进程缓存的证书池。Docker 默认代理环境不等于接线证明；必须在 `/events` 中看到控制面及数据面两类 authority 的请求。
 
-## Docker DNS 覆盖
+## Docker 网络检查
 
-当宿主 VPN 将 `pan.sjtu.edu.cn` 解析到与 Docker 网段冲突的地址时，叠加 `docker-compose.doh.yml`。它启动项目内 DNS relay，通过 `https://8.8.8.8/dns-query` 获取公共 DNS wire-format 响应；TLS 验证保持开启，云盘及数据面仍使用原主机名验证证书。
+所有场景使用项目根目录的 `docker-compose.yml` 和 Docker 默认 DNS。若宿主机能访问云盘但容器连接超时，可在项目网络中检查域名解析和 HTTPS 连通性。
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.doh.yml run --rm go-tests \
+docker compose run --rm go-tests \
   sh -c 'getent ahostsv4 pan.sjtu.edu.cn; curl --fail --silent --show-error --max-time 10 -o /dev/null -w "%{http_code}\n" https://pan.sjtu.edu.cn'
 ```
 
-运行 live/faults 服务、观察器和相关验证脚本时必须一致使用两个 `-f` 参数。项目 DNS 网段为 `10.253.253.0/29`，换环境前要确认它未与现有 Docker 网络冲突。relay 不发布宿主端口、不关闭证书检查、不固定云盘 IP，也不是生产 DNS 服务；私有域名必须使用组织认可的解析方案。恢复基础 Compose 配置前先卸载测试网盘，服务重启后重新挂载并核验。
+若 VPN 的虚拟地址池与 Docker 网络重叠，调整其中一方的地址池。Docker 新的默认地址池只影响新建网络，已有冲突网络需要在确认使用情况后单独迁移。
 
 ## 请求已完成后丢响应
 
@@ -120,16 +120,16 @@ docker compose run --rm \
   -e TBOX_USER_TOKEN_FILE=/secrets/user-token \
   -e TBOX_STATE_DIR=/state/sjtu -e TBOX_OWNERSHIP_DIR=/state/owners \
   -e TBOX_MOVE_FAULT_REPORT=/state/move-response-loss.json \
-  go-tests go test -race ./backend/sjtu -run '^TestLiveMoveResponseLoss$' -count=1 -v
+  go-tests go test -race ./backend/sjtu/test -run '^TestLiveMoveResponseLoss$' -count=1 -v
 ```
 
-该测试执行四种真实组合：空目标/覆盖目标 × 仅丢响应/同时取消。必须先独立确认源404和目标完整内容，才允许丢弃held响应；检查完整备份、双路径未决占用、只读恢复及仅一个移动请求。
+该测试覆盖目标为空或已有文件时的响应丢失，以及丢响应同时取消的情形。先独立确认源 404 和目标内容完整，再丢弃被代理暂停的响应。后端必须返回结果未知的错误，代理只观察到一次移动请求。随后重新从云端读取目标内容。隔离夹具只能有准备阶段的上传记录，不能有移动记录。
 
-真正SIGKILL实验使用相同卷和身份环境，把开关改为 `TBOX_LIVE_MOVE_DEATH=1`、报告变量改为 `TBOX_MOVE_DEATH_REPORT=/state/move-process-death.json`、测试名改为 `^TestLiveMoveProcessDeath$`。另加 `TBOX_MOVE_DEATH_OVERWRITE=1` 测已有目标；两种应分别启动测试进程，因为接管后的实例锁保持至进程退出。父进程独立核对后杀死持锁子进程，再接管原目录；恢复HTTP传输拒绝API非GET请求，不能用重发移动蒙混通过。
+SIGKILL 实验使用相同卷和身份环境，改用 `TBOX_LIVE_MOVE_DEATH=1`、`TBOX_MOVE_DEATH_REPORT=/state/move-process-death.json` 和 `^TestLiveMoveProcessDeath$`。另加 `TBOX_MOVE_DEATH_OVERWRITE=1` 测已有目标。两组分别启动测试进程，因为接管后的实例锁保持至进程退出。父进程独立核对后杀死持锁子进程，再接管原目录。恢复阶段只允许 GET，重新确认云端事实且不重发移动。
 
-生成的fixtures、备份及日志保留，不自动删除。测试完成并确认无未决操作后，用原来的TBOX_LAB_REMOTE和实验开关恢复服务，再运行挂载入口。上述均为真实后端实验，不能代替Finder、目录移动或整机掉电验收。
+目录移动复用这两项测试，额外设置 `TBOX_MOVE_FAULT_DIRECTORY=1`。目标必须不存在，不与 `TBOX_MOVE_DEATH_OVERWRITE` 混用。独立检查按预先生成的测试清单核对完整目录树、零字节文件、空目录和文件摘要。正式后端不生成目录备份。
 
-目录移动复用上述两项测试入口，额外设置 `TBOX_MOVE_FAULT_DIRECTORY=1`。丢响应测试只执行目标不存在的正常/取消两种分支；SIGKILL测试选择directory子场景，不与TBOX_MOVE_DEATH_OVERWRITE混用。独立核对比较完整树而非仅根目录存在，备份核对包含空目录和零字节文件。
+夹具、上传状态和测试报告保留。确认无未决操作后，用原来的 `TBOX_LAB_REMOTE` 和实验开关恢复服务，再执行挂载。这些实验不能替代 Finder 或整机掉电验收。
 
 ## Finder 分片故障的长度过滤
 

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -19,7 +18,6 @@ import (
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/configmap"
 	"github.com/rclone/rclone/fs/config/configstruct"
-	"github.com/rclone/rclone/fs/fserrors"
 	"github.com/rclone/rclone/fs/hash"
 	"github.com/rclone/rclone/lib/encoder"
 )
@@ -43,12 +41,12 @@ func init() {
 			{Name: "state_dir", Help: "Absolute path to a private durable upload journal directory. Leave blank for per-space storage under the user configuration directory."},
 			{Name: "ownership_dir", Advanced: true, Help: "Shared private cloud-space ownership registry; defaults to the user configuration directory. All service and recovery processes must share it."},
 			{Name: "lab_writes", Advanced: true, Default: false, Help: "Enable experimental create-only writes below the explicitly configured remote root; not a release safety guarantee."},
-			{Name: "lab_overwrite", Advanced: true, Default: false, Help: "Experimental sequential overwrite under the single-controlled-client contract; requires lab_writes. No external writers allowed."},
-			{Name: "lab_move", Advanced: true, Default: false, Help: "Experimental journaled file and directory moves under the single-controlled-client contract; requires lab_writes."},
-			{Name: "lab_delete", Advanced: true, Default: false, Help: "Experimental trash deletion under the single-controlled-client contract; requires lab_writes."},
-			{Name: "lab_purge", Advanced: true, Default: false, Help: "Enable explicit recursive directory trash after verifying the library keeps recycled items. Requires lab_writes and lab_delete. Never enable on a library without retention."},
+			{Name: "lab_overwrite", Advanced: true, Default: false, Help: "Allow direct sequential overwrite. WebDAV COPY and MOVE may delete the destination first even when disabled."},
+			{Name: "lab_move", Advanced: true, Default: false, Help: "Experimental native file and directory moves under the single-controlled-client contract; requires lab_writes."},
+			{Name: "lab_delete", Advanced: true, Default: false, Help: "Enable trash deletion including per-item recursive WebDAV DELETE. Requires lab_writes."},
+			{Name: "lab_purge", Advanced: true, Default: false, Help: "Allow native purge with verified recycle retention. Requires lab_writes and lab_delete. Does not control WebDAV recursive deletion."},
 			{Name: "max_spool", Advanced: true, Default: fs.SizeSuffix(defaults.MaxSpoolBytes), Help: "Aggregate logical spool budget including completed, pending and orphan data. Unknown-length inputs reserve max_upload. Does not reserve physical disk blocks."},
-			{Name: "max_upload", Advanced: true, Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload or complete directory-move tar backup."},
+			{Name: "max_upload", Advanced: true, Default: fs.SizeSuffix(defaults.MaxUploadBytes), Help: "Maximum size of a single upload."},
 			{Name: "upload_mode", Default: defaults.UploadMode, Advanced: true, Help: "durable keeps a recoverable spool. For new files of known positive size, multipart streams bounded chunks and simple streams up to 1 MiB. Other inputs keep the durable path. Streaming may require the caller to resend the whole file."},
 			{Name: "request_timeout", Default: fs.Duration(defaults.RequestTimeout), Advanced: true, Help: "Timeout for one SMH HTTP request."},
 			{Name: "read_chunk_size", Default: fs.SizeSuffix(defaults.ReadChunkSize), Advanced: true, Help: "Maximum bytes per cloud content request, including verification (1-64 MiB)."},
@@ -193,7 +191,7 @@ func NewFs(ctx context.Context, name, root string, m configmap.Mapper) (fs.Fs, e
 	// VFS cache hold both Case.bin and case.bin even though the second upload
 	// replaces the first cloud object. That hides the collision from clients
 	// such as Finder and leaves a stale entry in the mounted directory.
-	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, ReadMimeType: true, MoveOverwrites: opt.LabMove, NoDirMoveFallback: true}).Fill(ctx, f)
+	f.FeatureSet = (&fs.Features{CaseInsensitive: true, CanHaveEmptyDirectories: true, ReadMimeType: true}).Fill(ctx, f)
 	if !opt.LabMove {
 		f.FeatureSet.Move = nil
 	}
@@ -390,7 +388,7 @@ func (f *Fs) mkdirCloudPathOnce(ctx context.Context, p string) error {
 		for _, claim := range claims {
 			if err = journal.CheckPending(f.Opt.StateDir, scope, claim.Path); err != nil {
 				release()
-				return fserrors.NoRetryError(err)
+				return noMutationRetry(err)
 			}
 		}
 		item, err := f.Client.Info(ctx, p)
@@ -417,7 +415,7 @@ func (f *Fs) mkdirComponentOnce(ctx context.Context, current string) error {
 	scope := f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space
 	check := func() (bool, error) {
 		if err := journal.CheckPending(f.Opt.StateDir, scope, current); err != nil {
-			return false, fserrors.NoRetryError(err)
+			return false, noMutationRetry(err)
 		}
 		item, err := f.Client.Info(ctx, current)
 		if err == nil {
@@ -435,7 +433,7 @@ func (f *Fs) mkdirComponentOnce(ctx context.Context, current string) error {
 	// independently ensure their shared ancestors without becoming conflicting.
 	releaseRead, err := f.AcquireFile(current, false)
 	if err != nil {
-		return fserrors.NoRetryError(err)
+		return noMutationRetry(err)
 	}
 	exists, err := check()
 	releaseRead()
@@ -444,15 +442,15 @@ func (f *Fs) mkdirComponentOnce(ctx context.Context, current string) error {
 	}
 	release, err := f.AcquireFile(current, true)
 	if err != nil {
-		return fserrors.NoRetryError(err)
+		return noMutationRetry(err)
 	}
 	defer release()
 	// The path may have become reserved or been created since the first check.
 	if exists, err := check(); err != nil || exists {
 		return err
 	}
-	err = f.Client.JSON(ctx, "PUT", "directory", current, url.Values{"conflict_resolution_strategy": {"ask"}}, struct{}{}, nil)
-	if smh.IsStatus(err, 409) {
+	err = f.Client.CreateDirectory(ctx, current)
+	if smh.IsStatus(err, 409) && !errors.Is(err, smh.ErrUnknown) {
 		existing, checkErr := f.Client.Info(ctx, current)
 		if checkErr == nil {
 			if existing.Type == "dir" {
@@ -460,10 +458,10 @@ func (f *Fs) mkdirComponentOnce(ctx context.Context, current string) error {
 			}
 			return fs.ErrorIsFile
 		}
-		return fserrors.NoRetryError(errors.Join(err, checkErr))
+		return noMutationRetry(errors.Join(err, checkErr))
 	}
 	if err != nil {
-		return fserrors.NoRetryError(err)
+		return noMutationRetry(err)
 	}
 	return nil
 }

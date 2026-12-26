@@ -6,6 +6,7 @@ Retains local expected contents and a request ledger for independent verificatio
 """
 import argparse
 import json
+import shutil
 from pathlib import Path
 import subprocess
 import time
@@ -107,11 +108,28 @@ for method in ['COPY', 'MOVE']:
         put(tree+'/keep.txt', b'directory conflict sentinel\n')
         source, target = (file, tree) if direction == 'file-to-directory' else (tree, file)
         status = operation(method, source, target, 'T')
-        file_status, file_body = request('GET', file)
-        tree_status, tree_body = request('GET', tree+'/keep.txt')
-        intact = file_status == tree_status == 200 and file_body == (expected/file).read_bytes() and tree_body == (expected/tree/'keep.txt').read_bytes()
+        suffix = "" if source == file else "/keep.txt"
+        content = (expected/(source+suffix)).read_bytes()
+        target_status, body = request("GET", target+suffix)
+        source_status, original = request("GET", source+suffix)
+        source_ok = (source_status == 404 if method == "MOVE"
+                     else source_status == 200 and original == content)
+        intact = target_status == 200 and body == content
+        if target == tree:
+            shutil.rmtree(expected/tree)
+            (expected/tree).write_bytes(content)
+        else:
+            (expected/file).unlink()
+            (expected/file).mkdir()
+            (expected/file/"keep.txt").write_bytes(content)
+        if method == "MOVE":
+            if source == tree:
+                shutil.rmtree(expected/tree)
+            else:
+                (expected/file).unlink()
         cases.append(dict(id='file_directory_conflict', method=method, direction=direction,
-                          status=status, sentinels_intact=intact, passed=400 <= status < 500 and intact))
+                          status=status, source_matches=source_ok, target_matches=intact,
+                          passed=status == 204 and intact and source_ok))
         (out/'protocol-results.json').write_text(json.dumps(cases, indent=2)+'\n')
 print(json.dumps(cases, indent=2))
 raise SystemExit(0 if all(case['passed'] for case in cases) else 1)

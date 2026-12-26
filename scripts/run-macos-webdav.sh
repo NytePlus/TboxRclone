@@ -48,5 +48,4 @@ exec "$binary" serve webdav "$remote" \
   --server-write-timeout "${TBOX_SERVER_WRITE_TIMEOUT:-4h}" \
   --vfs-cache-mode off \
   --dir-cache-time "${TBOX_DIR_CACHE_TIME:-5s}" \
-  --no-recursive-delete \
   --cache-dir "$cache_dir"

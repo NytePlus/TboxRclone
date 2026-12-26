@@ -60,3 +60,35 @@ func TestRecycleRepeatedPage(t *testing.T) {
 		t.Fatal("empty root reached transport", err)
 	}
 }
+
+func TestRecycledFileRequiresUniqueFixture(t *testing.T) {
+	const item = `{"type":"file","remainingTime":10,"originalPath":["root","f"],"size":"42","recycledItemId":9007199254740993,"spaceId":"space"}`
+	for _, tc := range []struct {
+		name, first, last string
+		ok                bool
+	}{
+		{"match", `{"recycledItemId":1}`, item, true},
+		{"duplicate", item, item, false},
+		{"other space", `{}`, strings.Replace(item, `"space"`, `"elsewhere"`, 1), false},
+		{"other path", `{}`, strings.Replace(item, "root", "other", 1), false},
+		{"expired", `{}`, strings.Replace(item, ":10,", ":0,", 1), false},
+		{"unknown size", `{}`, strings.Replace(item, `"42"`, "null", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := clientAt(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/api/v1/recycled/lib/space" {
+					t.Error("not a scoped read")
+				}
+				if r.URL.Query().Get("marker") == "" {
+					fmt.Fprintf(w, `{"totalNum":2,"contents":[%s],"nextMarker":1}`, tc.first)
+					return
+				}
+				fmt.Fprintf(w, `{"totalNum":2,"contents":[%s]}`, tc.last)
+			})
+			id, size, err := c.RecycledFile(t.Context(), "root/f")
+			if (err == nil) != tc.ok || tc.ok && (id != "9007199254740993" || size != 42) {
+				t.Fatal(id, size, err)
+			}
+		})
+	}
+}

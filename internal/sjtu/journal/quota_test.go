@@ -45,7 +45,7 @@ func TestQuotaRetainsCompletedAndOrphanData(t *testing.T) {
 	}
 	// Even when already over budget, no recovery data may be discarded.
 	s.MaxSpoolBytes = 8
-	_, err = s.PrepareDeletion(context.Background(), "s", "delete", "delete")
+	_, err = s.Prepare(t.Context(), "s", "empty", strings.NewReader(""), 0, 0)
 	if !errors.Is(err, ErrQuota) {
 		t.Fatal(err)
 	}

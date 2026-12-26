@@ -29,7 +29,7 @@ live_snapshot="$work/live-service.json"
 compose() {
   TBOX_LAB_REMOTE="sjtu:$remote" TBOX_STATE_DIR="$state_container" TBOX_OWNERSHIP_DIR="$ownership_container" \
   TBOX_FAULT_HOSTS='pan.sjtu.edu.cn:443,s3pan.jcloud.sjtu.edu.cn:443,s3pan1.jcloud.sjtu.edu.cn:443,s3pan2.jcloud.sjtu.edu.cn:443,s3pan3.jcloud.sjtu.edu.cn:443,s3pan4.jcloud.sjtu.edu.cn:443' \
-  docker compose -f "$root/docker-compose.yml" -f "$root/docker-compose.doh.yml" "$@"
+  docker compose -f "$root/docker-compose.yml" "$@"
 }
 restore() {
   compose --profile faults down --remove-orphans >/dev/null 2>&1 || true
@@ -46,7 +46,7 @@ dd if=/dev/zero of="$work/fixture.bin" bs=1048576 count=9 status=none
 fixture_sha=$(shasum -a 256 "$work/fixture.bin" | awk '{print $1}')
 fixture_size=$(wc -c < "$work/fixture.bin" | tr -d ' ')
 
-docker compose -f "$root/docker-compose.yml" -f "$root/docker-compose.doh.yml" --profile live stop webdav >/dev/null
+docker compose -f "$root/docker-compose.yml" --profile live stop webdav >/dev/null
 compose --profile faults up -d fault-proxy webdav-faults
 attempt=0
 while [ "$attempt" -lt 60 ]; do

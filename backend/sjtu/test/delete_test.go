@@ -4,21 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
-	"github.com/nyte/TboxRclone/internal/sjtu/transfer"
-	"github.com/rclone/rclone/fs/fserrors"
+	"github.com/rclone/rclone/fs"
 )
 
-func TestDurableDeleteNeverReplays(t *testing.T) {
-	for _, mode := range []string{"ack", "ack_numeric", "drop_response", "recreated", "denied", "read_failure", "stale_object", "disabled"} {
+func TestNativeDeleteNeverReplays(t *testing.T) {
+	for _, mode := range []string{"ack", "ack_numeric", "ack_204", "drop_response", "recreated", "denied", "no_post_read", "stale_object", "disabled"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _ := newSimulator(t, false)
 			f.Opt.LabDelete = mode != "disabled"
@@ -32,23 +32,18 @@ func TestDurableDeleteNeverReplays(t *testing.T) {
 					if r.URL.Query().Get("permanent") != "0" || r.URL.Query().Has("upload") {
 						t.Error("not a trash file deletion")
 					}
-					// Verify the crash boundary at the instant the mutation reaches server.
-					var record journal.Record
-					records, err := (&journal.Store{Dir: f.Opt.StateDir}).Records()
-					if err != nil || len(records) != 1 {
-						t.Error("missing durable intent", err)
-					} else {
-						record = records[0]
-					}
-					if record.Kind != "delete" || record.State != "DeleteSent" || record.OldETag != "old" {
-						t.Error("invalid durable intent", record.State)
+					assertDeleteState(t, f, "delete", "DeleteSent")
+					if mode == "ack_204" {
+						exists = false
+						w.WriteHeader(204)
+						return
 					}
 					if mode == "denied" {
 						w.WriteHeader(403)
 						return
 					}
 					exists = false
-					if mode == "read_failure" {
+					if mode == "no_post_read" {
 						failRead = true
 					}
 					if mode == "recreated" {
@@ -73,6 +68,7 @@ func TestDurableDeleteNeverReplays(t *testing.T) {
 					return
 				}
 				if failRead {
+					t.Error("unexpected read after terminal delete receipt")
 					w.WriteHeader(503)
 					return
 				}
@@ -93,88 +89,88 @@ func TestDurableDeleteNeverReplays(t *testing.T) {
 				etag = "new"
 			}
 			err = obj.Remove(context.Background())
-			if mode == "ack" || mode == "ack_numeric" || mode == "drop_response" {
-				if err != nil || exists || deletes != 1 {
-					t.Fatalf("delete result: exists=%t calls=%d err=%v", exists, deletes, err)
-				}
-			} else if err == nil || !fserrors.IsNoRetryError(err) {
-				t.Fatal("failure not surfaced", err)
+			state := "Committed"
+			switch mode {
+			case "disabled", "stale_object":
+				state = ""
+			case "denied":
+				state = "Rejected"
+			case "drop_response", "recreated":
+				state = "DeleteUnknown"
 			}
-			if mode == "disabled" || mode == "stale_object" {
-				if deletes != 0 {
-					t.Fatal("forbidden deletion sent")
-				}
-				return
-			}
-			s, err := journal.Open(f.Opt.StateDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			records, err := s.Records()
-			if err != nil || len(records) != 1 {
-				t.Fatal(records, err)
-			}
-			record := records[0]
-			if record.Kind != "delete" {
-				t.Fatal("kind lost")
+			record := assertDeleteState(t, f, "delete", state)
+			if state != "" && (record.OldETag != "old" || record.OldSize != 3) {
+				t.Fatal("missing original identity")
 			}
 			if mode == "ack_numeric" && record.RecycledID != "9007199254740993" {
-				t.Fatal("numeric recycle ID lost precision", record.RecycledID)
+				t.Fatal("numeric receipt lost precision")
 			}
-			if mode == "ack" && record.RecycledID != "fixture-trash-id" {
-				t.Fatal("trash receipt lost")
-			}
-			if mode == "ack" || mode == "ack_numeric" || mode == "drop_response" {
-				if record.State != "Committed" {
-					t.Fatal(record.State)
+			switch mode {
+			case "ack", "ack_numeric", "ack_204", "no_post_read":
+				if err != nil || exists || deletes != 1 {
+					t.Fatal("delete failed", err, deletes)
 				}
-			} else {
-				if record.State != "DeleteUnknown" {
-					t.Fatal(record.State)
+			case "disabled", "stale_object":
+				checkMutationError(t, err)
+				if deletes != 0 || !exists {
+					t.Fatal("forbidden deletion sent")
 				}
-				if err = s.Pending(record.Scope, record.Path); !errors.Is(err, journal.ErrPending) {
-					t.Fatal("reservation lost", err)
+			case "denied":
+				checkMutationError(t, err)
+				if !smh.IsStatus(err, 403) || !exists || deletes != 1 || errors.Is(err, smh.ErrUnknown) {
+					t.Fatal("definitive rejection lost", err)
 				}
-				if err = recovery.Reconcile(context.Background(), s, f.Client, &record); err == nil {
-					t.Fatal("unresolved deletion accepted")
+			default:
+				checkMutationError(t, err)
+				if !errors.Is(err, smh.ErrUnknown) {
+					t.Fatal("lost response should be unknown", err)
 				}
-				if mode == "read_failure" {
-					failRead = false
-					if err = recovery.Reconcile(context.Background(), s, f.Client, &record); err != nil {
-						t.Fatal(err)
+				got, refreshErr := f.NewObject(t.Context(), "file")
+				if mode == "recreated" {
+					if refreshErr != nil || got.(*Object).Item.ETag != "new" {
+						t.Fatal("cannot refresh replacement", refreshErr)
 					}
+				} else if !errors.Is(refreshErr, fs.ErrorObjectNotFound) {
+					t.Fatal("cannot refresh deleted name", refreshErr)
 				}
-			}
-			if err = transfer.Resume(context.Background(), s, f.Client, &record); err == nil {
-				t.Fatal("delete interpreted as upload")
-			}
-			if err = transfer.Abort(context.Background(), s, f.Client, &record); err == nil {
-				t.Fatal("delete interpreted as upload cancellation")
-			}
-			if deletes != 1 {
-				t.Fatal("delete replayed", deletes)
-			}
-			// A terminal deletion can be queried again without touching a later file.
-			if record.State == "Committed" {
-				exists = true
-				etag = "new"
-				if err = recovery.Reconcile(context.Background(), s, f.Client, &record); err != nil {
-					t.Fatal(err)
+				if err := obj.Remove(t.Context()); !errors.Is(err, journal.ErrPending) {
+					t.Fatal("unresolved delete did not block replay", err)
 				}
-				if !exists || deletes != 1 {
-					t.Fatal("later object removed")
+				store, e := journal.Open(f.Opt.StateDir)
+				if e != nil {
+					t.Fatal(e)
 				}
-			}
-			data, err := s.Data(&record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := io.ReadAll(data)
-			data.Close()
-			if err != nil || len(b) != 0 {
-				t.Fatal("intent artifact corrupted")
+				defer store.Close()
+				e = recovery.Reconcile(t.Context(), store, f.Client, &record)
+				if mode == "recreated" {
+					if e == nil || record.State != "DeleteUnknown" {
+						t.Fatal("replacement mistaken for original")
+					}
+				} else if e != nil || record.State != "Committed" {
+					t.Fatal("missing object not reconciled", e)
+				}
+				if deletes != 1 {
+					t.Fatal("delete replayed", deletes)
+				}
 			}
 		})
 	}
+}
+
+// Also called while the service owns a shared journal handle.
+func assertDeleteState(t *testing.T, f *Fs, kind, state string) journal.Record {
+	t.Helper()
+	records, err := (&journal.Store{Dir: f.Opt.StateDir}).Records()
+	if state == "" && (os.IsNotExist(err) || err == nil && len(records) == 0) {
+		return journal.Record{}
+	}
+	if err != nil || len(records) != 1 || records[0].Kind != kind || records[0].State != state || !records[0].SpoolReleased {
+		t.Errorf("expected one %s in %s, got %+v (%v)", kind, state, records, err)
+		return journal.Record{}
+	}
+	r := records[0]
+	if _, err := os.Stat(filepath.Join(f.Opt.StateDir, r.ID+".data")); !os.IsNotExist(err) {
+		t.Error("deletion must not create a data spool", err)
+	}
+	return r
 }

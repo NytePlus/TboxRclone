@@ -2,7 +2,9 @@
 
 This contract applies to the default durable upload path. See the
 [upload modes](rclone-reuse.md) for explicit create-only streaming.
-Copy and purge retain only operation metadata. A streamed upload keeps a
+Only uploads create journal records. Native cloud moves, renames, copies
+and deletions never stage data or persist task IDs. Existing records from
+earlier releases remain readable for explicit recovery. A streamed upload keeps a
 session record and a final digest. It cannot resume missing bytes after
 process exit. None of these operations has a local payload to prune.
 

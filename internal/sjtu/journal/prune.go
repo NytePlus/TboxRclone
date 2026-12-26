@@ -30,7 +30,7 @@ func (s *Store) PruneCommitted(ctx context.Context, id string) error {
 		if err = ctx.Err(); err != nil {
 			return err
 		}
-		if r.Kind == "copy" || r.Kind == "purge" || r.Streaming() {
+		if r.Kind == "copy" || r.Kind == "purge" || r.Streaming() || (r.Deletion() && r.SpoolReleased) {
 			// A metadata-only intent has no local payload to remove.
 			return nil
 		}

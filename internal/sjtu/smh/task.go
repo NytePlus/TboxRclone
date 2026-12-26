@@ -11,49 +11,54 @@ import (
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 )
 
-// Submission represents either a synchronous result or a task that must be
-// recorded before polling. A task ID by itself is never evidence of success.
-type Submission struct {
-	TaskID Identifier
-	Result
-}
-
 // Result contains only the fields needed to check a mutation receipt.
 type Result struct {
+	NoContent  bool       `json:"-"`
 	Path       []string   `json:"path"`
 	RecycledID Identifier `json:"recycledItemId"`
 }
 
-// CopyFile makes exactly one copy request within the current library and space.
-// The caller creates missing ancestors. Never rely on SMH's default auto-rename.
-func (c *Client) CopyFile(ctx context.Context, source, target string, overwrite bool) (Submission, error) {
-	if source == "" || target == "" || source == target || ValidatePath(source) != nil || ValidatePath(target) != nil {
-		return Submission{}, ErrProtocol
-	}
-	strategy := "ask"
-	if overwrite {
-		strategy = "overwrite"
-	}
-	return c.submit(ctx, http.MethodPut, "file", target,
-		url.Values{"conflict_resolution_strategy": {strategy}}, map[string]string{"copyFrom": source})
+// mutate sends a single native write. Only task status GETs may follow it.
+func (c *Client) mutate(ctx context.Context, method, kind, p string, q url.Values, in any) (Result, error) {
+	return c.mutateTracked(ctx, method, kind, p, q, in, nil)
 }
 
-func (c *Client) submit(ctx context.Context, method, kind, p string, q url.Values, in any) (Submission, error) {
+// Record an accepted task before the first poll. A failed checkpoint
+// must never lead to a second submission.
+func (c *Client) mutateTracked(ctx context.Context, method, kind, p string, q url.Values, in any, accepted func(Identifier) error) (Result, error) {
 	r, err := c.exchange(ctx, method, kind, p, q, in)
 	if err != nil {
-		return Submission{}, err
+		return Result{}, err
 	}
-	var sub Submission
-	id, err := decodeEnvelope(r.body, &sub.Result)
-	if err != nil || (r.status != http.StatusOK && r.status != http.StatusAccepted) ||
-		(r.status == http.StatusAccepted && id == "") || id != "" && !validTaskID(id) {
-		return Submission{}, errors.Join(ErrUnknown, ErrProtocol)
+	if r.status == http.StatusNoContent && len(r.body) == 0 {
+		return Result{NoContent: true}, nil
 	}
-	sub.TaskID = id
-	return sub, nil
+	created := r.status == http.StatusCreated && method == http.MethodPut && kind == "directory"
+	if created && len(r.body) == 0 {
+		return Result{}, nil
+	}
+	var result Result
+	id, err := decodeEnvelope(r.body, &result)
+	if err != nil || (!created && r.status != http.StatusOK && r.status != http.StatusAccepted) ||
+		(r.status == http.StatusAccepted && id == "") || (id != "" && !validTaskID(id)) {
+		return Result{}, errors.Join(ErrUnknown, ErrProtocol)
+	}
+	if id == "" {
+		return result, nil
+	}
+	if accepted != nil {
+		if err := accepted(id); err != nil {
+			return Result{}, errors.Join(ErrUnknown, err)
+		}
+	}
+	result, err = c.WaitTask(ctx, id)
+	if err != nil && !errors.Is(err, ErrTaskFailed) {
+		return Result{}, errors.Join(ErrUnknown, err)
+	}
+	return result, err
 }
 
-// Do not allow a stored identifier to select a second task or path segment.
+// Do not allow an identifier to select a second task or path segment.
 func validTaskID(id Identifier) bool {
 	if len(id) == 0 || len(id) > 128 {
 		return false
@@ -89,16 +94,21 @@ func (c *Client) task(ctx context.Context, id Identifier) (Result, bool, error) 
 	switch tasks[0].Status {
 	case http.StatusAccepted:
 		return Result{}, true, nil
+	case http.StatusNoContent:
+		// Reject contradictory business errors and nested task IDs even
+		// if the task claims completion without a receipt.
+		if raw := tasks[0].Result; len(raw) > 0 && string(raw) != "null" {
+			if nested, err := decodeEnvelope(raw, nil); err != nil || nested != "" {
+				return Result{}, false, ErrProtocol
+			}
+		}
+		return Result{NoContent: true}, false, nil
 	case http.StatusOK:
 		var result Result
 		if nested, err := decodeEnvelope(tasks[0].Result, &result); err != nil || nested != "" {
 			return Result{}, false, ErrProtocol
 		}
 		return result, false, nil
-	case http.StatusNoContent:
-		// No receipt. The operation-specific verifier still has to decide
-		// whether a missing result is acceptable.
-		return Result{}, false, nil
 	case http.StatusInternalServerError:
 		return Result{}, false, ErrTaskFailed
 	default:
@@ -106,8 +116,7 @@ func (c *Client) task(ctx context.Context, id Identifier) (Result, bool, error) 
 	}
 }
 
-// WaitTask performs only bounded, cancelable GETs. An interrupted wait can be
-// continued by the recovery tool using the ID in the durable operation record.
+// WaitTask performs only bounded, cancelable GETs.
 func (c *Client) WaitTask(ctx context.Context, id Identifier) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, defaults.TaskWaitTimeout)
 	defer cancel()

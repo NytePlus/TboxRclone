@@ -7,7 +7,8 @@
 
 - [配置、启动与恢复](operations.md)
 - [运行常量与配置项](runtime-configuration.md)
-- [产品功能边界](product-boundaries.md)
+- [产品功能边界与三方职责](product-boundaries.md#三方职责)
+- [各类操作的 Journal 与内容副本](product-boundaries.md#journal-的范围)
 
 ## 产品与接口
 

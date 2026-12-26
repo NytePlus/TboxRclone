@@ -6,13 +6,10 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/nyte/TboxRclone/internal/sjtu/journal"
-	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/configmap"
@@ -42,34 +39,21 @@ func readContents(t *testing.T, f *Fs, name string) string {
 	return string(b)
 }
 
-func oneRemoteRecord(t *testing.T, f *Fs) journal.Record {
+// Check both in flight and after completion. A native operation must never
+// create an intent, task file, or data spool, even transiently.
+func assertNoJournal(t *testing.T, f *Fs) {
 	t.Helper()
-	s, err := journal.Open(f.Opt.StateDir)
-	if err != nil {
-		t.Fatal(err)
+	entries, err := os.ReadDir(f.Opt.StateDir)
+	if err != nil && !os.IsNotExist(err) {
+		t.Error(err)
 	}
-	defer s.Close()
-	rs, err := s.Records()
-	if err != nil || len(rs) != 1 {
-		t.Fatalf("records=%d, err=%v", len(rs), err)
+	for _, entry := range entries {
+		switch entry.Name() {
+		case "instance.lock", "write-root":
+		default:
+			t.Errorf("native operation created state file %q", entry.Name())
+		}
 	}
-	if !rs[0].SpoolReleased || (!rs[0].Streaming() && rs[0].SHA256 != "") {
-		t.Fatal("unexpected local payload")
-	}
-	if _, err = os.Stat(filepath.Join(f.Opt.StateDir, rs[0].ID+".data")); !os.IsNotExist(err) {
-		t.Fatal("remote operation created file spool")
-	}
-	return rs[0]
-}
-
-func recoverRecord(t *testing.T, f *Fs, r *journal.Record) error {
-	t.Helper()
-	s, err := journal.Open(f.Opt.StateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	return recovery.Reconcile(t.Context(), s, f.Client, r)
 }
 
 func apiResponse(r *http.Request, status int, body string) (*http.Response, error) {
@@ -121,10 +105,7 @@ func TestServerSideCopy(t *testing.T) {
 			if copies.Load() != 1 || transfers.Load() != 0 {
 				t.Fatalf("copies=%d data or delete calls=%d", copies.Load(), transfers.Load())
 			}
-			rec := oneRemoteRecord(t, f)
-			if rec.State != "Committed" || rec.Kind != "copy" || rec.Overwrite != overwrite || rec.Size != int64(len(data)) {
-				t.Fatalf("unexpected receipt: %+v", rec)
-			}
+			assertNoJournal(t, f)
 			if readContents(t, f, src.Remote()) != data || readContents(t, f, name) != data || transfers.Load() != 2 {
 				t.Fatal("source and destination failed independent reads")
 			}
@@ -228,7 +209,8 @@ func TestCopyDefinitiveConflictPreservesTarget(t *testing.T) {
 	})
 	_, err := f.Copy(t.Context(), mustObject(t, f, "source"), "dest")
 	checkMutationError(t, err)
-	if !errors.Is(err, os.ErrExist) || writes.Load() != 1 || readContents(t, f, "dest") != "old" || oneRemoteRecord(t, f).State != "Rejected" {
+	assertNoJournal(t, f)
+	if !errors.Is(err, os.ErrExist) || writes.Load() != 1 || readContents(t, f, "dest") != "old" {
 		t.Fatalf("lost conflict information or old destination: %v", err)
 	}
 }
@@ -257,21 +239,17 @@ func TestCopyLostResponseNeverFallsBack(t *testing.T) {
 	if !errors.Is(err, smh.ErrUnknown) {
 		t.Fatal(err)
 	}
-	r := oneRemoteRecord(t, f)
-	if r.State != "RemoteUnknown" || !errors.Is(recoverRecord(t, f, &r), smh.ErrUnknown) {
-		t.Fatal("false completion after lost response")
-	}
-	for _, target := range []string{"dst", "DST", "other"} {
-		if _, err = f.Copy(t.Context(), src, target); !errors.Is(err, journal.ErrPending) {
-			t.Fatal("missing reservation", err)
-		}
+	assertNoJournal(t, f)
+	// The caller still sees an error even though the server published dst.
+	if got := mustObject(t, f, "dst"); got.Size() != src.Size() {
+		t.Fatal("cannot refresh after response loss")
 	}
 	if writes.Load() != 1 || reads.Load() != 0 {
 		t.Fatal("rclone replayed or fell back", writes.Load(), reads.Load())
 	}
 }
 
-func TestCopyAsyncTaskAndRecovery(t *testing.T) {
+func TestCopyAsyncTaskInMemory(t *testing.T) {
 	for _, mode := range []string{"poll", "interrupted", "failed", "missing path", "renamed", "different bytes", "wrong CRC", "no result"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -299,6 +277,13 @@ func TestCopyAsyncTaskAndRecovery(t *testing.T) {
 					if !strings.HasSuffix(r.URL.Path, "/"+task) || r.Method != "GET" {
 						t.Fatal("invalid task lookup")
 					}
+					assertNoJournal(t, f)
+					if release, err := f.AcquireFile(contractRoot+"/dst", true); !errors.Is(err, ErrPathBusy) {
+						if release != nil {
+							release()
+						}
+						t.Fatal("destination released while polling", err)
+					}
 					if polls.Add(1) == 1 {
 						if mode == "interrupted" {
 							cancel()
@@ -324,33 +309,32 @@ func TestCopyAsyncTaskAndRecovery(t *testing.T) {
 				return next.RoundTrip(r)
 			})
 			_, err := f.Copy(ctx, src, "dst")
-			record := oneRemoteRecord(t, f)
-			if record.TaskID != task {
-				t.Fatal("lost durable task ID")
-			}
+			assertNoJournal(t, f)
 			switch mode {
 			case "poll":
-				if err != nil || record.State != "Committed" || polls.Load() != 2 {
-					t.Fatal(record.State, err)
+				if err != nil || polls.Load() != 2 {
+					t.Fatal("task did not complete", err)
 				}
 			case "interrupted":
-				if !errors.Is(err, context.Canceled) || record.State != "RemoteTask" {
+				checkMutationError(t, err)
+				if !errors.Is(err, context.Canceled) || !errors.Is(err, smh.ErrUnknown) || polls.Load() != 1 {
 					t.Fatal("cancellation lost", err)
 				}
-				if err = recoverRecord(t, f, &record); err != nil || record.State != "Committed" || polls.Load() != 2 {
-					t.Fatal("read-only recovery", err)
+			case "failed":
+				checkMutationError(t, err)
+				if !errors.Is(err, smh.ErrTaskFailed) || errors.Is(err, smh.ErrUnknown) {
+					t.Fatal("definitive task failure misclassified", err)
 				}
 			default:
 				checkMutationError(t, err)
-				if record.State == "Committed" || !errors.Is(err, smh.ErrUnknown) {
+				if !errors.Is(err, smh.ErrUnknown) {
 					t.Fatalf("false success %v", err)
 				}
-				if mode == "failed" && !errors.Is(err, smh.ErrTaskFailed) {
-					t.Fatal(err)
-				}
-				if _, err = f.Copy(t.Context(), src, "dst"); !errors.Is(err, journal.ErrPending) {
-					t.Fatal(err)
-				}
+			}
+			if release, err := f.AcquireFile(contractRoot+"/dst", true); err != nil {
+				t.Fatal("destination remained locked", err)
+			} else {
+				release()
 			}
 			if writes.Load() != 1 {
 				t.Fatalf("submitted %d times", writes.Load())

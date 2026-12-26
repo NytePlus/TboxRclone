@@ -18,7 +18,7 @@ import (
 	"github.com/rclone/rclone/fs/object"
 )
 
-func TestRmdirOwnsSubtreeAndRetainsUnknownReservations(t *testing.T) {
+func TestRmdirOwnsSubtreeUntilResponse(t *testing.T) {
 	for _, mode := range []string{"empty", "nonempty", "lost_response", "unknown", "pending_child"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _ := newSimulator(t, false)
@@ -36,10 +36,7 @@ func TestRmdirOwnsSubtreeAndRetainsUnknownReservations(t *testing.T) {
 					if r.URL.Query().Get("directory_only") != "1" || r.URL.Query().Get("permanent") != "0" || !strings.Contains(r.URL.Path, "/directory/") {
 						t.Error("unsafe directory delete")
 					}
-					records, err := (&journal.Store{Dir: f.Opt.StateDir}).Records()
-					if err != nil || len(records) != 1 || records[0].Kind != "rmdir" || records[0].State != "DeleteSent" {
-						t.Error("missing durable rmdir intent")
-					}
+					assertDeleteState(t, f, "rmdir", "DeleteSent")
 					if mode == "unknown" {
 						w.WriteHeader(503)
 						return
@@ -117,19 +114,30 @@ func TestRmdirOwnsSubtreeAndRetainsUnknownReservations(t *testing.T) {
 				if !errors.Is(err, fs.ErrorDirectoryNotEmpty) || deletes != 0 {
 					t.Fatal("nonempty directory deleted", err, deletes)
 				}
-			} else if mode == "unknown" {
-				if err == nil {
-					t.Fatal("unknown delete accepted")
+			} else if mode == "unknown" || mode == "lost_response" {
+				checkMutationError(t, err)
+				if !errors.Is(err, smh.ErrUnknown) || deletes != 1 || deleted != (mode == "lost_response") {
+					t.Fatal("wrong outcome for unknown delete", err, deletes, deleted)
 				}
-				if err = f.Mkdir(context.Background(), "dir/child"); !errors.Is(err, journal.ErrPending) {
-					t.Fatal("durable subtree reservation bypassed", err)
+				release, e := f.AcquireFile(f.BackendRoot+"/dir/child", true)
+				if e != nil {
+					t.Fatal("subtree still reserved", e)
 				}
-				if _, err = f.Put(context.Background(), strings.NewReader("safe"), src); !errors.Is(err, journal.ErrPending) {
-					t.Fatal("child upload bypassed pending delete", err)
-				}
+				release()
 			} else if err != nil || !deleted || deletes != 1 {
 				t.Fatal("empty delete failed", err, deletes)
 			}
+			state := "Committed"
+			if mode == "nonempty" {
+				state = ""
+			}
+			if mode == "unknown" || mode == "lost_response" {
+				state = "DeleteUnknown"
+				if e := f.Rmdir(t.Context(), "dir"); !errors.Is(e, journal.ErrPending) {
+					t.Fatal("missing reservation", e)
+				}
+			}
+			assertDeleteState(t, f, "rmdir", state)
 			if puts != 0 {
 				t.Fatal("concurrent directory creation escaped", puts)
 			}

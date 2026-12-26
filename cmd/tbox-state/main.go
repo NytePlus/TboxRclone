@@ -1,4 +1,4 @@
-// Tbox-state inspects, resumes, reconciles, or explicitly cancels recorded uploads.
+// Tbox-state inspects and reconciles journal entries and manages multipart uploads.
 package main
 
 import (
@@ -74,11 +74,18 @@ func run() error {
 		type summary struct {
 			ID, State, Path, SHA256, CRC64, VerifyMode, Kind, SourcePath string
 			Size                                                         int64
+			OldSize                                                      int64  `json:",omitempty"`
+			TaskID                                                       string `json:",omitempty"`
+			RecycledID                                                   string `json:",omitempty"`
 			SpoolReleased                                                bool
 		}
 		out := []summary{}
 		for _, r := range records {
-			out = append(out, summary{ID: r.ID, State: r.State, Path: r.Path, SHA256: r.SHA256, CRC64: r.CRC64, VerifyMode: r.VerifyMode, Kind: r.Kind, SourcePath: r.SourcePath, Size: r.Size, SpoolReleased: r.SpoolReleased})
+			out = append(out, summary{
+				ID: r.ID, State: r.State, Kind: r.Kind, Path: r.Path, SourcePath: r.SourcePath,
+				SHA256: r.SHA256, CRC64: r.CRC64, VerifyMode: r.VerifyMode, Size: r.Size,
+				OldSize: r.OldSize, TaskID: r.TaskID, RecycledID: r.RecycledID, SpoolReleased: r.SpoolReleased,
+			})
 		}
 		return json.NewEncoder(os.Stdout).Encode(out)
 	}

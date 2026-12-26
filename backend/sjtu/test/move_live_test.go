@@ -14,12 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 )
 
 // TestLiveWebDAVFileMove is a protocol integration experiment, not Finder acceptance.
-// It leaves generated fixtures and durable backups intact for inspection.
+// It leaves generated fixtures and upload receipts intact for inspection.
 func TestLiveWebDAVFileMove(t *testing.T) {
 	if os.Getenv("TBOX_LIVE_DAV_MOVE") != "1" {
 		t.Skip("opt-in isolated live WebDAV move experiment")
@@ -56,12 +55,12 @@ func TestLiveWebDAVFileMove(t *testing.T) {
 		HTTP int    `json:"http,omitempty"`
 	}
 	report := struct {
-		At      string  `json:"at"`
-		Scope   string  `json:"scope"`
-		Root    string  `json:"root"`
-		Fixture string  `json:"fixture"`
-		Events  []event `json:"events"`
-		Moves   int     `json:"committed_moves"`
+		At          string  `json:"at"`
+		Scope       string  `json:"scope"`
+		Root        string  `json:"root"`
+		Fixture     string  `json:"fixture"`
+		Events      []event `json:"events"`
+		UploadsOnly bool    `json:"only_upload_records"`
 	}{At: time.Now().UTC().Format(time.RFC3339), Scope: "real WebDAV and independent cloud reads; not Finder acceptance", Root: root, Fixture: prefix}
 	defer func() {
 		b, _ := json.MarshalIndent(report, "", "  ")
@@ -122,7 +121,7 @@ func TestLiveWebDAVFileMove(t *testing.T) {
 		ce := reader.Close()
 		check("independent content "+path, err == nil && ce == nil && bytes.Equal(got, want))
 	}
-	fresh, old := []byte("source content for journaled MOVE\n"), []byte("old target must survive rejected MOVE\n")
+	fresh, old := []byte("source content for native MOVE\n"), []byte("old target must survive rejected MOVE\n")
 	request("create source", "PUT", "-source", fresh, "", "", 201)
 	request("create target", "PUT", "-target", old, "", "", 201)
 	request("overwrite F preserves both", "MOVE", "-source", nil, "-target", "F", 412)
@@ -144,24 +143,8 @@ func TestLiveWebDAVFileMove(t *testing.T) {
 	verify("-dir-next/zero", []byte{})
 	empty, err := c.List(ctx, root+"/"+prefix+"-dir-next/empty")
 	check("independent empty directory retained", err == nil && len(empty) == 0)
-	records, err := (&journal.Store{Dir: os.Getenv("TBOX_STATE_DIR")}).Records()
-	if err != nil {
-		t.Fatal(err)
-	}
-	directoryMoves := 0
-	for _, r := range records {
-		if r.Kind == "dirmove" && r.Path == root+"/"+prefix+"-dir-next" {
-			check("directory move committed", r.State == "Committed")
-			directoryMoves++
-		}
-		if r.Kind == "move" && strings.HasPrefix(r.Path, root+"/"+prefix) {
-			check("move committed with source identity", r.State == "Committed" && r.SourcePath != "")
-			check("move backup hash", r.SHA256 == hashLiveMove(fresh))
-			report.Moves++
-		}
-	}
-	check("exactly two move records", report.Moves == 2)
-	check("exactly one directory move record", directoryMoves == 1)
+	checkMoveJournal(t, os.Getenv("TBOX_STATE_DIR"), root+"/"+prefix)
+	report.UploadsOnly = true
 }
 
 func hashLiveMove(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }

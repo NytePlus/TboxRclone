@@ -2,6 +2,7 @@ package journal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -227,81 +228,34 @@ func TestPendingSnapshotDuringUnrelatedTransfer(t *testing.T) {
 	}
 }
 
-func TestMoveFirstPublicationKeepsIdentity(t *testing.T) {
-	s := store(t)
-	calls := 0
-	s.syncDirectory = func(string) error {
-		calls++
-		if calls == 2 {
-			return errors.New("record directory sync failed")
-		}
-		return nil
-	}
-	_, err := s.PrepareMove(context.Background(), "scope", "source", "target", strings.NewReader("backup"), 6, 10, true)
-	if err == nil {
-		t.Fatal("expected publication failure")
-	}
-	records, err := s.Records()
-	if err != nil || len(records) != 1 {
-		t.Fatal(records, err)
-	}
-	r := records[0]
-	if r.Kind != "move" || r.SourcePath != "source" || r.Path != "target" || r.State != "Prepared" || !r.Overwrite {
-		t.Fatalf("unsafe first record: %+v", r)
-	}
-	for _, p := range []string{"source", "target"} {
-		if err := s.Pending("scope", p); !errors.Is(err, ErrPending) {
-			t.Fatal(p, err)
-		}
-	}
-	data, err := s.Data(&r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer data.Close()
-	b, err := io.ReadAll(data)
-	if err != nil || string(b) != "backup" {
-		t.Fatal("backup lost", err)
-	}
-}
-
-func TestMutationFirstPublicationKeepsKindAndSubtrees(t *testing.T) {
-	for _, kind := range []string{"delete", "rmdir", "dirmove"} {
+func TestLegacyRecordsStillProtectPendingPaths(t *testing.T) {
+	for _, kind := range []string{"move", "dirmove", "copy", "purge", "delete", "rmdir"} {
 		t.Run(kind, func(t *testing.T) {
 			s := store(t)
-			calls := 0
-			s.syncDirectory = func(string) error {
-				calls++
-				if calls == 2 {
-					return errors.New("publication sync failed")
+			r := Record{ID: strings.Repeat("a", 32), Scope: "scope", Kind: kind, Path: "dest", State: "Prepared"}
+			if kind == "move" || kind == "dirmove" || kind == "copy" {
+				r.SourcePath = "src"
+			}
+			if err := s.Save(&r); err == nil {
+				t.Fatal("created a new non-upload journal")
+			}
+			legacy, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(s.Dir, r.ID+".json"), legacy, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range []string{r.Path, r.SourcePath} {
+				if p == "" {
+					continue
 				}
-				return nil
-			}
-			var err error
-			if kind == "dirmove" {
-				_, err = s.PrepareDirectoryMove(context.Background(), "scope", "source", "target", strings.NewReader("backup"), 10)
-			} else {
-				_, err = s.PrepareDeletion(context.Background(), "scope", "target", kind)
-			}
-			if err == nil {
-				t.Fatal("missing injected failure")
-			}
-			records, err := s.Records()
-			if err != nil || len(records) != 1 {
-				t.Fatal(records, err)
-			}
-			r := records[0]
-			if r.Kind != kind || r.State != "Prepared" {
-				t.Fatal("misclassified durable operation", r)
-			}
-			if kind == "dirmove" {
-				for _, p := range []string{"source", "source/child", "target", "target/child"} {
-					if !errors.Is(s.Pending("scope", p), ErrPending) {
-						t.Fatal("missing subtree reservation", p)
-					}
+				if !errors.Is(CheckPendingSubtree(s.Dir, r.Scope, p), ErrPending) {
+					t.Fatal("missing reservation", p)
 				}
-				if err = s.PendingSubtree("scope", "source"); !errors.Is(err, ErrPending) {
-					t.Fatal(err)
+				tree := kind == "rmdir" || kind == "purge" || kind == "dirmove"
+				if errors.Is(CheckPending(s.Dir, r.Scope, p+"/child"), ErrPending) != tree {
+					t.Fatal("incorrect legacy subtree reservation", p)
 				}
 			}
 		})

@@ -20,7 +20,7 @@ import (
 )
 
 // ErrUnknown means a mutation may have executed and must not be replayed.
-var ErrUnknown = errors.New("remote outcome unknown; preserve local data and reconcile")
+var ErrUnknown = errors.New("remote outcome unknown, preserve local data and refresh cloud state before retrying")
 
 // ErrTransport identifies sanitized network failures without exposing signed URLs.
 var ErrTransport = errors.New("SMH transport failure")
@@ -47,6 +47,11 @@ func (e *Error) Error() string { return fmt.Sprintf("SMH HTTP %d", e.Status) }
 func (e *Error) HTTPStatus() int {
 	if e.Code == "QuotaLimitReached" {
 		return http.StatusInsufficientStorage
+	}
+	// The WebDAV client cannot answer a cloud authentication challenge.
+	// Keep the original status for token invalidation and IsStatus.
+	if e.Status == http.StatusUnauthorized {
+		return http.StatusForbidden
 	}
 	return e.Status
 }

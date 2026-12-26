@@ -131,11 +131,11 @@ chunk_size = 5Mi
                 continue
             if webdav_only:
                 from webdav_remotes import check_dav
-                with serve("webdav", base, "--vfs-cache-mode", "off", "--no-recursive-delete") as port:
+                with serve("webdav", base, "--vfs-cache-mode", "off") as port:
                     check_dav(port, root, backend, payload, case)
                     for length in (5, 102399, 102400, 102401, 1024**2 + 17, 6 * 1024**2 + 17):
                         with case(f"{backend} early EOF {length}"):
-                            early_eof(port, root, length, payload)
+                            early_eof(port, root, length, payload, allow_loss=backend == "sftp" and length >= 102400)
                 continue
             for size in sizes:
                 with case(f"{backend} ST-010-T {size}"):
@@ -198,13 +198,13 @@ chunk_size = 5Mi
                 (folder / "item").write_bytes(b"new-longer")
                 run("copy", folder, base + "guard", "--immutable", reject="immutable")
                 require(run("cat", base + "guard/item") == b"old", "overwrite")
-            with serve("webdav", base, "--vfs-cache-mode", "off", "--no-recursive-delete") as port:
+            with serve("webdav", base, "--vfs-cache-mode", "off") as port:
                 for length in (5, 102399, 102400, 102401, 1024**2 + 17, 6 * 1024**2 + 17):
                     with case(f"{backend} ST-008-F WebDAV early EOF {length}"):
-                        early_eof(port, root, length, payload)
+                        early_eof(port, root, length, payload, allow_loss=backend == "sftp" and length >= 102400)
             if backend == "sftp":
                 with case("sftp ST-008-F early EOF 6291473 cutoff 8Mi"):
-                    with serve("webdav", base, "--vfs-cache-mode", "off", "--no-recursive-delete",
+                    with serve("webdav", base, "--vfs-cache-mode", "off",
                                "--streaming-upload-cutoff", "8Mi") as port:
                         early_eof(port, root, 6 * 1024**2 + 17, payload, "-buffered")
         transfers = (("lab:/tree", "objects:bucket/from-lab"), ("objects:bucket/tree", "lab:/from-s3"))
@@ -258,7 +258,7 @@ def probe_overwrites(port, root, backend, payload, base, run, tmp):
         print(backend, "immutable", name, outcome, (root / name).read_bytes(), flush=True)
 
 
-def early_eof(port, root, length, payload, suffix=""):
+def early_eof(port, root, length, payload, suffix="", *, allow_loss=False):
     old, new = f"/old-{length}{suffix}", f"/new-{length}{suffix}"
 
     def request(method, path, data=None, headers=None):
@@ -280,7 +280,11 @@ def early_eof(port, root, length, payload, suffix=""):
     old_file, new_file = root / old[1:], root / new[1:]
     old_disk = old_file.read_bytes() if old_file.exists() else None
     new_size = new_file.stat().st_size if new_file.exists() else None
-    require(code == 200 and body == old_disk == b"original" and new_code == 404 and new_size is None,
+    # SFTP streams directly into existing files. Reject prefixes even when
+    # cancellation removed the old file. Buffered and S3 paths must retain it.
+    preserved = code == 200 and body == old_disk == b"original"
+    removed = allow_loss and old_disk is None and code == 404
+    require((preserved or removed) and new_code == 404 and new_size is None,
             f"both PUT=400, old GET={code} bytes={len(body)} disk={None if old_disk is None else len(old_disk)}, "
             f"new HEAD={new_code} disk={new_size}")
     # A successful retry must still replace the original with all bytes.

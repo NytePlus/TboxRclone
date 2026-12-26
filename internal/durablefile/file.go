@@ -73,3 +73,18 @@ func Replace(target, pattern string, data []byte, afterPublish func(string) erro
 	}
 	return nil
 }
+
+// Move relocates an already synced file within the same filesystem. Flush
+// the destination directory first so its new name survives loss of the old one.
+func Move(src, dst string) error {
+	if err := publish(src, dst); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	if err := SyncDir(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	return SyncDir(filepath.Dir(src))
+}

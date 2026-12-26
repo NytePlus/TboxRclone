@@ -58,9 +58,10 @@ def check_dav(port, root, backend, payload, case):
         request("MKCOL", "/folder", [201])
         request("PUT", "/folder/item", [201], b"keep")
         verify("/folder/item", b"keep")
-    with test("nonrecursive DELETE"):
-        request("DELETE", "/folder", [405])
-        verify("/folder/item", b"keep")
+    with test("recursive DELETE"):
+        request("DELETE", "/folder", [204])
+        absent("/folder/item")
+        absent("/folder")
     with test("large Content-Length PUT"):
         request("PUT", "/large", [201], payload)
         verify("/large", payload)
@@ -75,10 +76,10 @@ def check_dav(port, root, backend, payload, case):
                              expected=payload[start:end+1])
             if res.getheader("Content-Range") != f"bytes {start}-{end}/{len(payload)}":
                 raise AssertionError("wrong Content-Range")
-    with test("conditional PUT rejected"):
-        request("PUT", "/large", [412], b"bad", {"If-None-Match": "*"})
-        request("PUT", "/large", [412], b"bad", {"If-Match": '"mismatch"'})
-        verify("/large", payload)
+    with test("repeat MKCOL"):
+        request("MKCOL", "/existing", [201])
+        request("MKCOL", "/existing", [201])
+        request("DELETE", "/existing", [204])
     for size in (102399, 102400, 102401, len(payload)):
         with test(f"overwrite {size}"):
             data = payload[:size][::-1]

@@ -1,5 +1,4 @@
-// Package treebackup streams complete directory contents to a tar backup and
-// verifies a remote tree against it without writing to the remote or local paths.
+// Package treebackup verifies legacy move archives and independent test inventories.
 package treebackup
 
 import (
@@ -10,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
@@ -25,77 +23,6 @@ type Entry struct {
 
 func validName(name string) bool {
 	return name != "" && smh.ValidatePath(name) == nil && !strings.HasPrefix(name, "/")
-}
-
-// Write streams a portable content backup, including empty directories.
-// The caller must own the source subtree for the entire operation.
-func Write(ctx context.Context, c *smh.Client, root string, out io.Writer) error {
-	tw := tar.NewWriter(out)
-	var walk func(string) error
-	walk = func(relative string) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		full := root
-		name := "."
-		if relative != "" {
-			full += "/" + relative
-			name = relative
-		}
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0700, Typeflag: tar.TypeDir}); err != nil {
-			return err
-		}
-		items, err := c.List(ctx, full)
-		if err != nil {
-			return err
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-		for _, item := range items {
-			child := item.Name
-			if relative != "" {
-				child = relative + "/" + child
-			}
-			if !validName(child) {
-				return errors.New("invalid backup path")
-			}
-			if item.Type == "dir" {
-				if err = walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			if item.Type != "file" && item.Type != "image" && item.Type != "video" {
-				return errors.New("unsupported backup entry type")
-			}
-			current, err := c.Info(ctx, root+"/"+child)
-			if err != nil {
-				return err
-			}
-			if current.Type == "dir" {
-				return errors.New("backup entry changed type")
-			}
-			reader, err := c.Open(ctx, root+"/"+child, current, 0, -1)
-			if err != nil {
-				return err
-			}
-			err = tw.WriteHeader(&tar.Header{Name: child, Mode: 0600, Typeflag: tar.TypeReg, Size: int64(current.Size)})
-			if err == nil {
-				_, err = io.Copy(tw, reader)
-			}
-			ce := reader.Close()
-			if err != nil {
-				return err
-			}
-			if ce != nil {
-				return ce
-			}
-		}
-		return nil
-	}
-	if err := walk(""); err != nil {
-		return err
-	}
-	return tw.Close()
 }
 
 // Manifest validates archive structure and hashes each file. It never extracts

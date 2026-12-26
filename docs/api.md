@@ -13,6 +13,24 @@ Tbox 参考基线为 `4537e22adf241158783fe26661b8081f9bc45e94`。C 主要来自
 
 SDK 生成代码中的 `#1`、`#2` 等是路径字面量中的 fragment，不能当作服务器路径后缀。清单保留原文并另给去 fragment 的路径。本文的 `?info` 等表示 action 查询键，实际是否需要值 `1` 应按部署验证，不能只拼接参数名就假定通用。
 
+### 文件锁与租约专项核对
+
+[腾讯 SMH 功能表](https://www.tencentcloud.com/zh/document/product/1283/75313)列出文件锁定，描述的是限制无权限人员编辑或覆盖。[交大云盘文件操作手册](https://pan.sjtu.edu.cn/pandoc/file-operation.html)未列出获取、续租或释放单文件租约的操作。
+
+- 已登录网页版，在个人空间隔离实验目录选中已存在的 9 MB `recovery.bin`，检查右键菜单、工具栏“更多”和详情。可见下载、分享、重命名、收藏、删除、移动和复制，未见锁定、解锁、签出或租期。未修改文件。该观察不覆盖团队空间、协作空间、管理员或在线文档编辑器。
+- 检查首页引用的 68 个 JS 文件（入口 `index.41e36dd0.js`）。`SyncFolderLocked` 对应同步盘锁定；`isLocked` 命中轮播控件，`history-item-checkout` 是历史版本复选框。未识别出普通文件的租约操作。
+- 核对 [smh-js-sdk 1.0.16](https://www.npmjs.com/package/smh-js-sdk/v/1.0.16)。`Locked: 423` 是 HTTP 状态枚举，`lock/unlock` 用于本地互斥，`releaseLock` 用于读取流。未找到单文件租约方法。
+
+后续只读核对中，团队空间一个 PDF 的右键菜单提供下载、分享、收藏、权限申请和复制，未见锁操作。该样本无法代表有编辑权限的账号。协作空间没有已加入的群组，未创建群组。
+
+| 候选机制 | 对单文件租约的限制 |
+|---|---|
+| [交大同步盘](https://pan.sjtu.edu.cn/pandoc/sync.html) | PC 客户端按文件夹创建同步任务，允许两端保存后再处理冲突。不能从 SyncFolderLocked 推出普通文件独占。已有 local_sync_id 实验见下文 |
+| [SMH 令牌](https://intl.cloud.tencent.com/zh/document/product/1283/75415) | ClientId 可以区分同一用户的端，Period 控制自动续期。签发需要媒体库密钥，公开契约没有按文件排他授予的保证 |
+| [上传确认](https://intl.cloud.tencent.com/zh/document/product/1283/75440) | ConfirmKey 识别上传会话。ask 处理重名，不能据此拒绝过期持有者对已有对象的写入 |
+
+**接入结论**　当前普通账号没有已验证的原生文件租约可供 backend 使用。未执行服务端锁竞争实验。若运营方提供接口，使用隔离文件和同账号独立会话 A、B 验证三步。A 获取并续期时 B 不能抢占，分别记录读取、写入、移动和删除结果。停止 A 心跳后 B 应能接管。B 提交新版后，A 使用仍有效的身份凭据尝试延迟 confirm 和释放旧租约，服务端必须拒绝旧操作且 B 的文件和租约保持不变。已签发的下载链接需单独测试。保留单客户端约束。
+
 ## 2. 认证、路径、错误模型
 
 基址 `https://pan.sjtu.edu.cn`。以下记 `L=libraryId`、`S=spaceId`、`P=按段编码的相对路径`、`K=confirmKey`；所有 `{L}/{S}` 均来自空间凭据，不硬编码。`/user/v1/space/1` 的 `1` 是现有项目的部署常量，也要在多组织场景验证。
@@ -97,28 +115,36 @@ SDK 生成代码中的 `#1`、`#2` 等是路径字面量中的 fragment，不能
 | renew | 用已有 K 续期；刷新签名后重试，不重新建整任务 | 续期结果/原 K 是否有效 |
 | confirm | 响应丢失进入 Unknown；不马上再初始化/覆盖 | 先查 upload 状态，再查实际返回路径、身份、大小/完整内容 |
 | abort | 只针对本次已知 K；确认竞争时不得转为 DELETE 正式路径 | 查询 confirmed/最终文件与会话是否已终止；实测 confirm 后 abort 可 204、K 404、正式文件仍 200 |
-| mkdir | 已有同名目录可映射 rclone 成功；已有文件必须报错 | rclone Mkdir 的语义不同于 WebDAV MKCOL |
-| move | 响应丢失后不能把源 404 简单当失败/成功 | 源+目标身份/版本核对；目标仅同名同大小不够 |
-| copy | rename 策略重放会创建副本，overwrite 会覆盖并发修改 | 查询目标身份、任务完成、字节完整性 |
-| delete | 首次成功后同路径可能被别人重建 | 必须对原对象/版本删除；没有条件删除则禁止自动重放未知请求 |
+| mkdir | 同一次父目录创建可由多个上传共享。明确冲突时只读检查同名项是否为目录 | 刷新父目录，区分目录、文件和查询失败 |
+| Move、DirMove、Rename | 一次提交，禁止预删目标和逐文件回退 | 刷新源和目标的父目录。仅源 404 或同名同大小都不能推断历史结果 |
+| 服务端 Copy | 同一请求只提交一次，不能在丢响应后转为本地上传 | 正常完成时检查精确路径回执和目标元数据，异常时刷新目标 |
+| Delete、Rmdir、Purge | 文件和目录都只请求回收，不自动重放 | 刷新父目录，必要时查看回收站。重建的同名对象可能属于另一版本 |
 
-退避只覆盖明确可重试错误与已经证明可重放的操作，使用指数退避、jitter、Retry-After 与总时限。遇到超时/5xx，写请求可能已执行；即使刷新 token，也不能绕过结果核对。
+退避只适用于允许重试的读请求和具有专门恢复规则的上传分片。写请求遇到超时或 5xx 时可能已执行，刷新 token 也不能作为重发依据。
 
 ## 6. 崩溃一致性设计契约
 
-本地持久操作日志：op_id、账户/空间、源和目标、旧对象身份/版本、预期大小/内容摘要、K/uploadId、分片大小与完成记录、任务 ID、最终路径、状态。持久状态不能保存明文长期凭据。写日志/缓存文件应先 fsync 再切换状态，必要时 fsync 父目录；具体 OS 与磁盘掉电保证仍需测试。
+### 上传
 
-状态机：`Prepared → Uploading → ReadyToConfirm → CommitSent → Committed`。提交前明确取消进入 `AbortSent → Aborted`；丢应答或事实不明进入 `AbortUnknown`；CommitSent 后无确定响应进入 `Unknown → Reconcile`。不能把 Unknown 清理成失败，也不能在此状态删除本地唯一完整副本。
+Journal 记录操作 ID、空间、写入根、目标、覆盖前身份、预期长度、摘要、K、uploadId、分片及提交状态。流式上传没有本地正文。持久化上传先同步对应数据，再发布分片状态。记录通过临时文件、同步、原子替换与父目录同步发布，不保存长期凭据或签名 URL。
 
-正式路径只允许看到旧完整版本或新完整版本。可用“唯一临时路径上传→确认→服务端移动覆盖”实现的前提，是该移动覆盖的原子性已经验证；临时文件方案本身不创造原子性。禁止“先删旧文件再上传”作为安全覆盖。rclone/VFS/WebDAV 调用链也要检查是否会先删目标，再调用后端 rename。
+常规上传经历 `Prepared` 或 `Staging`、`InitSent`、`Uploading`、`CommitSent` 和 `Committed`。具体阶段依上传模式而异。提交响应丢失时保留 `CommitSent` 或 `Unknown`，仅查询原会话和目标。明确取消未发布的会话经过 `AbortSent`，终止后记 `Aborted`，无法确认时保留 `AbortUnknown`。禁止删除正式路径来代替取消。
 
-Ctrl+C/SIGTERM：停止新任务，取消可取消请求，在时限内落盘状态；已交给远端的提交不可承诺撤销。SIGKILL/进程崩溃：下次用持久日志和云端状态收敛。恢复期间若对象身份无法证明，应报告冲突并保留数据，不能猜测成功后删除源。
+覆盖不得先删旧对象。客户端不能据此推断云端发布有掉电原子性。跨盘移动包含目标写入和源删除，须在目标完整且达到约定持久边界后才能删源。VFS 接受缓存或 Finder 显示完成均无法单独证明云端已确认。
 
-跨盘移动是复制、确认、删除两个阶段；只有目标已完整且达到约定持久边界才能删源。VFS 先确认本地缓存的挂载路径不能默认提供“目标已云端落盘才删本地源”的保证，必须有明确同步完成信号或使用经过验收的直接传输命令。
+### 原生云端操作
+
+WebDAV DELETE 按 rclone VFS 的顺序先删子项再删目录。文件和空目录分别写入 `delete` 和 `rmdir` 元数据记录。发送前写入 `DeleteSent`，明确成功或拒绝写入 `Committed` 或 `Rejected`，结果未知写入 `DeleteUnknown`。收到任务 ID 后在第一次轮询前保存。按任务 ID 或原路径只读核对，不自动重放。
+
+创建目录、原生 Purge、服务端复制、移动和重命名不创建 Journal、正文副本或目录清单。检查业务状态和操作需要的回执。文件移动只补查目标元数据，目录移动直接使用目录接口。单次请求不代表已经证明服务端在内部故障时能原子完成。
+
+收到 `202` 却缺少有效 `taskId` 时，返回结果未知。收到有效 `taskId` 后，客户端最多轮询 30 秒。任务 ID 必须匹配。任务进行中继续 GET，明确失败返回错误，部分成功、无法解析或缺失必需回执都不能报成功。`204` 可表示普通删除或移动完成。服务端 Copy 需要精确目标路径，Purge 需要回收站 ID。
+
+Ctrl+C 或 SIGTERM 可中止等待，无法撤销已提交的云端操作。SIGKILL 后上传、逐项删除和旧版遗留记录有持久恢复信息。其他操作恢复连接后按需重新查询，用户确认前不要重试。外部改动可能改变可见结果，刷新失败不能解释为对象消失。详见[职责边界](product-boundaries.md#三方职责)。
 
 ## 7. SDK schema 核对
 
-- SDK 1.0.16 `directory-api.js` 对 `directory_only=1/true` 的解释是“只删除目录对象本身，不级联删除子文件和子目录”。这不是“非空目录返回错误”的保证；仍须验证子项可达性与并发创建竞态。当前后端拒绝 Rmdir。
+- SDK 1.0.16 `directory-api.js` 对 `directory_only=1/true` 的解释是“只删除目录对象本身，不级联删除子文件和子目录”。这不是“非空目录返回错误”的保证；仍须验证子项可达性与并发创建竞态。当前 Rmdir 在独占子树并确认目录为空后才发送请求。
 - `multipart-upload-file201-response.d.ts` 声明顶层 `headers`、`uploadId`，没有分片签名 `parts` 字段；而已有 Tbox 研究使用分片授权列表。真实交大实例已确认使用逐片 parts 映射，不能直接照搬该 SDK。
 - `get-file-upload200-response-parts-inner.d.ts` 定义已上传分片字段为 `PartNumber/LastModified/ETag/Size`（注意大小写）。不能与初始化返回的签名字段混用。
 - `complete-file-upload-request.d.ts` 支持 `localCreationTime/localModificationTime`；这些是本地时间元数据，不等同于服务端 modificationTime，不应直接宣称支持 rclone SetModTime。
@@ -150,7 +176,7 @@ SDK schema 不能覆盖交大部署差异；签名分片映射、上传状态参
 
 ### 回收站 ID 与恢复（真实隔离样本）
 
-`recycledItemId` 实际可为 JSON 整数；Go 必须兼容整数和字符串且不能经 float64 转换。先前删除响应按 string 解码导致凭据未保存，修复后新删除日志已保存 ID。回归额外使用 9007199254740993 验证不会丢精度。
+`recycledItemId` 实际可为 JSON 整数；Go 必须兼容整数和字符串且不能经 float64 转换。文件和空目录删除记录保存服务端返回的 ID。原生 Purge 只在内存中处理回执，验收工具独立查询隔离夹具的回收站条目。回归额外使用 9007199254740993 验证不会丢精度。
 
 `GET /api/v1/recycled/{L}/{S}?limit=100` 实测 200，返回 `totalNum` 和 `contents`。本次只匹配一项：`originalPath` 是包含文件名的完整路径数组，size 为十进制字符串，recycledItemId 为整数，另有 removalTime、remainingTime、authorityList。列表分页及保留时长契约仍未验证。
 

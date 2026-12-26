@@ -1,6 +1,6 @@
 #!/bin/sh
 # Inject sanitized cloud control-plane statuses and verify their WebDAV mapping.
-# The fault stack must already be running with docker-compose.doh.yml.
+# The fault stack must already be running with the faults profile.
 set -eu
 
 [ "$#" -eq 1 ] || { echo 'usage: verify-resource-statuses.sh FRESH_WEBDAV_DIRECTORY' >&2; exit 2; }
@@ -16,7 +16,7 @@ work=$(mktemp -d /private/tmp/tbox-resource-statuses.XXXXXX)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
 
 compose() {
-  docker compose -f "$root/docker-compose.yml" -f "$root/docker-compose.doh.yml" "$@"
+  docker compose -f "$root/docker-compose.yml" "$@"
 }
 control() {
   compose exec -T fault-proxy curl -sS "$@" http://127.0.0.1:8788/rules

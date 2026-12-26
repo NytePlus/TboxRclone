@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,23 +19,29 @@ import (
 	"github.com/rclone/rclone/fs/operations"
 )
 
-func TestMoveIntentBackupAndNoReplay(t *testing.T) {
+func TestNativeMoveWithoutBackupOrReplay(t *testing.T) {
 	for _, mode := range []string{"ack", "drop_response", "source_recreated", "wrong_target", "denied", "existing_target", "overwrite", "operations_overwrite"} {
 		t.Run(mode, func(t *testing.T) {
 			f, _ := newSimulator(t, false)
 			f.Opt.LabMove = true
+			f.Opt.MaxUpload, f.Opt.MaxSpool = 1, 1
 			f.Opt.LabOverwrite = mode == "overwrite" || mode == "operations_overwrite"
-			f.FeatureSet.MoveOverwrites = true
+			f.Opt.LabDelete = mode == "operations_overwrite"
 			sourceExists := true
 			targetExists := mode == "existing_target" || f.Opt.LabOverwrite
 			moves := 0
 			payload := "source contents"
 			target := "old target"
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "DELETE" && f.Opt.LabDelete && targetExists && strings.HasSuffix(r.URL.Path, "/target") {
+					targetExists = false
+					io.WriteString(w, `{"recycledItemId":"old-target"}`)
+					return
+				}
 				if r.Method == "PUT" {
 					moves++
 					expected := "ask"
-					if f.Opt.LabOverwrite {
+					if mode == "overwrite" {
 						expected = "overwrite"
 					}
 					if r.URL.Query().Get("conflict_resolution_strategy") != expected {
@@ -44,9 +52,8 @@ func TestMoveIntentBackupAndNoReplay(t *testing.T) {
 					if body["from"] != f.BackendRoot+"/source" {
 						t.Error("wrong source")
 					}
-					records, err := (&journal.Store{Dir: f.Opt.StateDir}).Records()
-					if err != nil || len(records) != 1 || records[0].State != "MoveSent" || records[0].SourcePath != body["from"] {
-						t.Error("missing durable move intent")
+					if !f.Opt.LabDelete {
+						assertNoJournal(t, f)
 					}
 					if mode == "denied" {
 						w.WriteHeader(403)
@@ -84,10 +91,10 @@ func TestMoveIntentBackupAndNoReplay(t *testing.T) {
 						io.WriteString(w, `{"type":"dir"}`)
 						return
 					}
-					json.NewEncoder(w).Encode(smh.Item{Type: "file", ETag: "v1", Size: smh.Int64(len(bytes))})
+					json.NewEncoder(w).Encode(smh.Item{Type: "file", ETag: "v1", Size: smh.Int64(len(bytes)), CRC64: smh.Checksum(nativeChecksum([]byte(bytes)))})
 					return
 				}
-				w.Header().Set("ETag", `"v1"`)
+				t.Error("move requested file contents or attempted a fallback", r.Method)
 				io.WriteString(w, bytes)
 			}))
 			defer server.Close()
@@ -108,7 +115,12 @@ func TestMoveIntentBackupAndNoReplay(t *testing.T) {
 				}
 			}
 			dst, err := move(context.Background(), src, "target")
-			if mode == "ack" || mode == "drop_response" || f.Opt.LabOverwrite {
+			if f.Opt.LabDelete {
+				assertDeleteState(t, f, "delete", "Committed")
+			} else {
+				assertNoJournal(t, f)
+			}
+			if mode == "ack" || f.Opt.LabOverwrite {
 				if err != nil || dst.Remote() != "target" || sourceExists || moves != 1 {
 					t.Fatal(dst, err, moves)
 				}
@@ -121,42 +133,13 @@ func TestMoveIntentBackupAndNoReplay(t *testing.T) {
 				}
 				return
 			}
-			s, err := journal.Open(f.Opt.StateDir)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer s.Close()
-			records, err := s.Records()
-			if err != nil || len(records) != 1 {
-				t.Fatal(records, err)
-			}
-			record := records[0]
-			data, err := s.Data(&record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			b, err := io.ReadAll(data)
-			data.Close()
-			if err != nil || string(b) != payload {
-				t.Fatal("source backup lost")
-			}
-			if mode == "ack" || mode == "drop_response" || f.Opt.LabOverwrite {
-				if record.State != "Committed" {
-					t.Fatal(record.State)
+			if mode == "drop_response" || mode == "source_recreated" || mode == "wrong_target" {
+				checkMutationError(t, err)
+				if !errors.Is(err, smh.ErrUnknown) {
+					t.Fatal("expected uncertain outcome", err)
 				}
-				sourceExists = true
-				target = "later object"
-				if err = recovery.Reconcile(context.Background(), s, f.Client, &record); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				for _, p := range []string{record.Path, record.SourcePath} {
-					if err = s.Pending(record.Scope, p); !errors.Is(err, journal.ErrPending) {
-						t.Fatal("path reservation lost", p, err)
-					}
-				}
-				if err = recovery.Reconcile(context.Background(), s, f.Client, &record); err == nil {
-					t.Fatal("ambiguous move accepted")
+				if _, err := f.NewObject(t.Context(), "target"); err != nil {
+					t.Fatal("target not refreshable", err)
 				}
 			}
 			if moves != 1 {
@@ -216,7 +199,7 @@ func TestPathPairAcquisitionIsAtomic(t *testing.T) {
 	}
 }
 
-func TestPreparedMoveReconcileDoesNotTouchCloud(t *testing.T) {
+func TestLegacyPreparedMoveReconcileDoesNotTouchCloud(t *testing.T) {
 	f, _ := newSimulator(t, false)
 	s, err := journal.Open(f.Opt.StateDir)
 	if err != nil {
@@ -225,8 +208,16 @@ func TestPreparedMoveReconcileDoesNotTouchCloud(t *testing.T) {
 	defer s.Close()
 	s.WriteRoot = f.BackendRoot
 	scope := f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space
-	r, err := s.PrepareMove(context.Background(), scope, f.BackendRoot+"/source", f.BackendRoot+"/target", strings.NewReader("backup"), 6, 10, false)
+	r, err := s.Prepare(t.Context(), scope, f.BackendRoot+"/target", strings.NewReader("backup"), 6, 10)
 	if err != nil {
+		t.Fatal(err)
+	}
+	r.Kind, r.SourcePath = "move", f.BackendRoot+"/source"
+	legacy, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Dir, r.ID+".json"), legacy, 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

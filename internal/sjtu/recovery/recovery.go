@@ -14,7 +14,7 @@ import (
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 )
 
-// Reconcile checks upload session/content or deletion absence before recording completion.
+// Reconcile checks uploads, deletions and legacy records without resubmitting native operations.
 // The local spool is retained, including when remote data no longer matches.
 func Reconcile(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record) error {
 	return check(ctx, s, c, r, nil)
@@ -51,10 +51,9 @@ func check(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Reco
 		return reconcileMove(ctx, s, c, r)
 	}
 	if r.Kind == "copy" || r.Kind == "purge" {
-		_, err := reconcileRemote(ctx, s, c, r)
-		return err
+		return reconcileRemote(ctx, s, c, r)
 	}
-	if r.Kind == "delete" || r.Kind == "rmdir" {
+	if r.Deletion() {
 		return reconcileDelete(ctx, s, c, r)
 	}
 	if r.Kind != "" && r.Kind != "upload" && !r.Streaming() {

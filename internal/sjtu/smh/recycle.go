@@ -17,6 +17,7 @@ type recycledItem struct {
 	Type      string     `json:"type"`
 	Path      []string   `json:"originalPath"`
 	Remaining Int64      `json:"remainingTime"`
+	Size      *Int64     `json:"size"`
 }
 
 type recyclePage struct {
@@ -55,12 +56,16 @@ func (c *Client) CheckRecycle(ctx context.Context) error {
 
 // TrashDirectory is reserved for a guarded fs.Purger call. Ordinary Rmdir
 // continues to use directory_only=1 after proving the directory is empty.
-func (c *Client) TrashDirectory(ctx context.Context, p string) (Submission, error) {
+func (c *Client) TrashDirectory(ctx context.Context, p string) (Result, error) {
 	if p == "" || ValidatePath(p) != nil {
-		return Submission{}, ErrProtocol
+		return Result{}, ErrProtocol
 	}
-	return c.submit(ctx, http.MethodDelete, "directory", p,
+	result, err := c.mutate(ctx, http.MethodDelete, "directory", p,
 		url.Values{"permanent": {"0"}, "directory_only": {"0"}}, nil)
+	if err == nil && result.RecycledID == "" {
+		return Result{}, errors.Join(ErrUnknown, errors.New("recursive deletion did not return a recycle ID"))
+	}
+	return result, err
 }
 
 // VerifyRecycledDirectory corroborates the specific SMH receipt. The same
@@ -69,8 +74,55 @@ func (c *Client) VerifyRecycledDirectory(ctx context.Context, p, id string) erro
 	if id == "" || p == "" || ValidatePath(p) != nil {
 		return ErrProtocol
 	}
+	found := false
+	err := c.walkRecycle(ctx, func(item recycledItem) (bool, error) {
+		if string(item.ID) != id {
+			return false, nil
+		}
+		if item.Type != "dir" || item.Space != c.Space || item.Remaining <= 0 ||
+			!slices.Equal(item.Path, strings.Split(p, "/")) {
+			return false, errors.New("recycled directory identity or retention differs from the request")
+		}
+		found = true
+		return true, nil
+	})
+	if err == nil && !found {
+		return errors.New("directory receipt is not visible in the recycle bin")
+	}
+	return err
+}
+
+// RecycledFile is an independent check for a unique test fixture. It cannot
+// establish the outcome of an arbitrary earlier DELETE on a reused path.
+func (c *Client) RecycledFile(ctx context.Context, p string) (Identifier, int64, error) {
+	if p == "" || ValidatePath(p) != nil {
+		return "", 0, ErrProtocol
+	}
+	var match recycledItem
+	parts := strings.Split(p, "/")
+	err := c.walkRecycle(ctx, func(item recycledItem) (bool, error) {
+		if item.Space != c.Space || !slices.Equal(item.Path, parts) {
+			return false, nil
+		}
+		if match.ID != "" || item.Type != "file" || item.ID == "" || item.Remaining <= 0 || item.Size == nil {
+			return false, errors.New("ambiguous or invalid recycle fixture")
+		}
+		match = item
+		return false, nil
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	if match.ID == "" {
+		return "", 0, errors.New("file fixture not visible in recycle bin")
+	}
+	return match.ID, int64(*match.Size), nil
+}
+
+func (c *Client) walkRecycle(ctx context.Context, visit func(recycledItem) (bool, error)) error {
 	ctx, cancel := context.WithTimeout(ctx, defaults.RecycleLookupTimeout)
 	defer cancel()
+	var count int64
 	var marker pageMarker
 	seen := map[pageMarker]bool{}
 	for {
@@ -79,17 +131,17 @@ func (c *Client) VerifyRecycledDirectory(ctx context.Context, p, id string) erro
 			return err
 		}
 		for _, item := range page.Contents {
-			if string(item.ID) != id {
-				continue
+			stop, err := visit(item)
+			if err != nil || stop {
+				return err
 			}
-			if item.Type != "dir" || item.Space != c.Space || item.Remaining <= 0 ||
-				!slices.Equal(item.Path, strings.Split(p, "/")) {
-				return errors.New("recycled directory identity or retention differs from the request")
+		}
+		count += int64(len(page.Contents))
+		if page.Next == "" {
+			if count != int64(*page.Total) {
+				return ErrProtocol
 			}
 			return nil
-		}
-		if page.Next == "" {
-			return errors.New("directory receipt is not visible in the recycle bin")
 		}
 		if seen[page.Next] || len(page.Contents) == 0 {
 			return ErrProtocol
