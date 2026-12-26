@@ -8,7 +8,7 @@ import (
 
 // The repository scope must remain the explicit user-approved core set.
 func TestCoreAcceptanceScope(t *testing.T) {
-	data, err := os.ReadFile("../../docs/test-manifest.json")
+	data, err := os.ReadFile("../../docs/testing/test-manifest.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,7 +23,7 @@ func TestCoreAcceptanceScope(t *testing.T) {
 	if len(m.Tests) != len(wanted) {
 		t.Fatalf("want25 scenarios, got%d", len(m.Tests))
 	}
-	data, err = os.ReadFile("../../docs/acceptance-cases.json")
+	data, err = os.ReadFile("../../docs/testing/acceptance-cases.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -83,8 +83,8 @@ func validateEvidence(test scenario, required []string) error {
 }
 
 func run() int {
-	source := flag.String("manifest", "docs/test-manifest.json", "acceptance manifest")
-	casesFile := flag.String("cases", "docs/acceptance-cases.json", "required subcase catalog")
+	source := flag.String("manifest", "docs/testing/test-manifest.json", "acceptance manifest")
+	casesFile := flag.String("cases", "docs/testing/acceptance-cases.json", "required subcase catalog")
 	output := flag.String("output", "evidence/reports", "generated reports directory")
 	scopeFile := flag.String("scope", "", "optional selected-branch scope JSON; still report all branches")
 	flag.Parse()
@@ -135,7 +135,8 @@ func run() int {
 	results := []result{}
 	passed := 0
 	var matrix strings.Builder
-	matrix.WriteString("# Generated acceptance coverage\n\nThis report does not substitute offline tests for live evidence. Negative subscenarios listed in each branch all remain required.\n\n| Condition | Scenario | Branch | Status |\n|---|---|---|---|\n")
+	matrix.WriteString("# 系统验收覆盖报告\n\n离线测试不能替代真实环境的验收证据。各分支列出的异常子例均须执行。\n\n| 条件 | 场景 | 分支 | 状态 |\n|---|---|---|---|\n")
+	labels := map[string]string{"PASS": "通过", "FAIL": "失败", "BLOCKED": "受阻", "NOT_RUN": "未执行"}
 	for _, test := range m.Tests {
 		if seen[test.ID] || len(test.Conditions) != 1 || test.Expected == "" || test.Branch == "" {
 			fmt.Fprintln(os.Stderr, "invalid or duplicate manifest entry", test.ID)
@@ -167,9 +168,9 @@ func run() int {
 			return 2
 		}
 		results = append(results, result{test.ID, status, reason})
-		fmt.Fprintf(&matrix, "| %s | %s | %s | %s |\n", test.Conditions[0], test.ID, strings.ReplaceAll(test.Branch, "|", "\\|"), status)
+		fmt.Fprintf(&matrix, "| %s | %s | %s | %s |\n", test.Conditions[0], test.ID, strings.ReplaceAll(test.Branch, "|", "\\|"), labels[status])
 		for _, subcase := range required[test.ID] {
-			fmt.Fprintf(&matrix, "| %s | %s/%s | required subcase | %s |\n", test.Conditions[0], test.ID, subcase, status)
+			fmt.Fprintf(&matrix, "| %s | %s/%s | 必测子例 | %s |\n", test.Conditions[0], test.ID, subcase, labels[status])
 		}
 	}
 	for id := range required {

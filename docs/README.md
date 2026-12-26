@@ -1,32 +1,30 @@
 # TboxRclone 文档
 
-当前文档以现行实现、验收要求和可重复操作为准。系统测试状态以
-[`test-manifest.json`](test-manifest.json) 为唯一机器清单；文档中的示例和说明不单独构成 PASS 证据。
+第一次使用先完成[只读配置](user/getting-started.md#配置个人空间)。准备开启写入时，先了解[哪些操作会删除旧目标](user/operations.md#webdav-删除与覆盖)。遇到中断请保留原文件和状态目录，按[恢复指南](user/operations.md#查看和恢复未决操作)处理。
 
-## 使用与边界
+## 使用
 
-- [配置、启动与恢复](operations.md)
-- [运行常量与配置项](runtime-configuration.md)
-- [产品功能边界与三方职责](product-boundaries.md#三方职责)
-- [各类操作的 Journal 与内容副本](product-boundaries.md#journal-的范围)
+| 要做的事 | 文档 |
+|---|---|
+| 安装、配置个人空间、在服务器间复制并核对文件 | [上手指南](user/getting-started.md) |
+| 挂载 Finder、续期凭据、处理删除和上传中断 | [运行与恢复](user/operations.md) |
+| 配置写入权限、上传上限、校验、并发和超时 | [配置参考](user/configuration.md) |
 
-## 产品与接口
+## 设计
 
-- [rclone、后端适配器、云盘操作和 SMH 请求的代码分工](rclone-reuse.md#代码分工)
-- [单读写客户端与恢复约束](concurrency-contract.md)
-- [交大云盘 API 约束](api.md)
-- [rclone 组件复用、后端能力和三种上传模式](rclone-reuse.md)
-- [rclone 与 WebDAV 契约](rclone-webdav.md)
+| 要了解的问题 | 文档 |
+|---|---|
+| 云盘、客户端和用户各自负责什么 | [产品边界](design/product-boundaries.md) |
+| rclone、适配器、操作层和 HTTP 客户端如何分工 | [架构与复用](design/architecture.md) |
+| 如何处理并发冲突、暂存、断点续传和结果未知 | [可靠性设计](design/reliability.md) |
+| 交大云盘有哪些接口，哪些请求能重试 | [交大云盘接口](design/api.md) |
+| 定制 rclone 改动、回归测试与上游合并请求 | [rclone 定制分支](design/rclone-fork.md) |
 
-## 验收
+## 测试
 
-- [系统测试规格、Finder 流程与证据格式](verification.md)
-- [`test-manifest.json`](test-manifest.json)：25项系统测试分支与状态
-- [`acceptance-cases.json`](acceptance-cases.json)：`cmd/verify` 使用的子例目录
-- [独立性能实验](performance-experiments.md)：不属于 Finder 系统验收，保留历史未达标记录
+- [离线门禁与 WebDAV 契约](testing/rclone-tests.md)使用模拟云盘。
+- [系统验收](testing/verification.md)定义真实 Finder 与挂载端的操作、证据和准入要求。[验收清单](testing/test-manifest.json)索引 25 个场景，[子例表](testing/acceptance-cases.json)列出必测分支。
+- [故障注入](testing/fault-proxy.md)说明如何制造断网、响应丢失及慢网络。
+- [性能测试](testing/performance.md)单独衡量吞吐和资源占用。
 
-## 运行环境
-
-- [HTTPS 故障注入与 Docker DNS](fault-proxy.md)
-
-历史36项范围保存在 [`archive/acceptance-36-20261114/`](archive/acceptance-36-20261114/)；它不属于当前25项验收。
+原始证据与生成报告保存在仓库根目录的 `evidence/`。清单中的通过记录只适用于对应版本和测试条件。

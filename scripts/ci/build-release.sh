@@ -23,7 +23,12 @@ for target in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
   go build -trimpath -ldflags "-s -w -X github.com/rclone/rclone/fs.VersionSuffix=TboxRclone-$version" \
     -o "$dir/tboxrclone" ./cmd/tboxrclone
   go build -trimpath -ldflags "-s -w" -o "$dir/tbox-state" ./cmd/tbox-state
-  cp README.md docs/onboarding.md "$dir/"
+  base="https://github.com/NytePlus/TboxRclone/blob/$version"
+  sed -e "s|](docs/|]($base/docs/|g" -e "s|](go.mod)|]($base/go.mod)|g" README.md > "$dir/README.md"
+  sed -e "s|](\.\./design/|]($base/docs/design/|g" \
+      -e "s|](operations\.md|]($base/docs/user/operations.md|g" \
+      -e "s|](configuration\.md|]($base/docs/user/configuration.md|g" \
+      docs/user/getting-started.md > "$dir/onboarding.md"
   cp "$rclone_dir/COPYING" "$dir/rclone-LICENSE.txt"
   tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 done

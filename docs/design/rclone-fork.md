@@ -1,21 +1,21 @@
 # rclone WebDAV 改动与上游贡献
 
-六项改动在 v1.76.1 上复现并拆分，提交上游时以 [8c74101](https://github.com/rclone/rclone/commit/8c7410122f23cd2f6e4681e5b5a3891a264b9b0a) 为基线。另有 [#10740](https://github.com/rclone/rclone/pull/10740) 独立处理 Rcat 探测阶段的异常 EOF。
+六项独立改动以 [8c74101](https://github.com/rclone/rclone/commit/8c7410122f23cd2f6e4681e5b5a3891a264b9b0a) 为基线。另有 [#10740](https://github.com/rclone/rclone/pull/10740) 独立处理 Rcat 探测阶段的异常 EOF。
 
-TboxRclone 的 [go.mod](../go.mod) 固定在 [NytePlus/rclone 综合提交](https://github.com/NytePlus/rclone/commit/ceca990657c5a41edf078aa5dd544633f04dd459)。下列分支分别用于评审，单个分支只包含部分功能。它们修改了部分相同的函数，合并时需要协调请求状态、错误映射和关闭顺序。
+TboxRclone 的 [go.mod](../../go.mod) 固定在 [NytePlus/rclone 综合提交](https://github.com/NytePlus/rclone/commit/ceca990657c5a41edf078aa5dd544633f04dd459)。下列分支分别用于评审，单个分支只包含部分功能。它们修改了部分相同的函数，合并时需要协调请求状态、错误映射和关闭顺序。
 
 | 类别 | 功能 |
 |---|---|
-| 通用 Bug | PUT/COPY 输入完整性保护 |
-| 通用 Bug | HTTP 状态码处理 |
-| 通用 Bug | COPY/MOVE 源目标路径重叠检查 |
+| 通用缺陷 | PUT/COPY 输入完整性保护 |
+| 通用缺陷 | HTTP 状态码处理 |
+| 通用缺陷 | COPY/MOVE 源目标路径重叠检查 |
 | 通用扩展 | 上传文件大小传递 |
 | 通用扩展 | 上传取消通知 |
 | 通用扩展 | PROPFIND 请求内复用目录结果 |
 
 ## 1. PUT/COPY 输入完整性保护
 
-**分支** `fix/webdav-copy-read-errors` · [PR #9936](https://github.com/rclone/rclone/pull/9936)
+**分支** `fix/webdav-copy-read-errors` · [合并请求 #9936](https://github.com/rclone/rclone/pull/9936)
 
 当 PUT 声明 8 字节却只写入 4 字节，或 COPY 读取源文件到一半报错时，WebDAV 仍会关闭目标句柄。正常关闭可能把已收到的前缀当成完整文件提交。原版处理器在短流和长流测试中都返回了 201。
 
@@ -27,7 +27,7 @@ TboxRclone 的 [go.mod](../go.mod) 固定在 [NytePlus/rclone 综合提交](http
 
 ## 2. HTTP 状态码处理
 
-**分支** `codex/webdav-http-status` · [PR #10753](https://github.com/rclone/rclone/pull/10753)
+**分支** `codex/webdav-http-status` · [合并请求 #10753](https://github.com/rclone/rclone/pull/10753)
 
 PUT、GET 和 HEAD 共用 HTTP 状态码映射。要让客户端看到正确的失败原因，写入时需要保留后端错误，读取时需要选对发送响应头的时机。
 
@@ -51,17 +51,17 @@ PUT、GET 和 HEAD 共用 HTTP 状态码映射。要让客户端看到正确的�
 
 ## 3. COPY/MOVE 源目标路径重叠检查
 
-**分支** `codex/webdav-path-overlap` · [PR #10751](https://github.com/rclone/rclone/pull/10751)
+**分支** `codex/webdav-path-overlap` · [合并请求 #10751](https://github.com/rclone/rclone/pull/10751)
 
 把 `/A/B` 覆盖到 `/A` 时，预删除目标会连源目录一起删除。反过来把 `/A` 复制进 `/A/B` 可能让递归复制再次遇到自己的输出。同路径复制也可能因 BaseURL 处理差异绕过原有检查。
 
 分支在调用 WebDAV 处理器之前去掉目标的 BaseURL，清理路径并执行 Unicode NFC 规范化。VFS 或后端大小写不敏感时还会统一大小写。路径相同、互为祖先或涉及根路径时返回 403。比较按路径段进行，`/a` 与 `/ab` 不冲突。普通异路径覆盖沿用原版行为。
 
-**回归**　`TestRejectOverlappingPaths` 检查带前缀和无前缀的 COPY/MOVE、源内容是否保留，以及相似名称的正常复制。相关讨论见 [Issue #10366](https://github.com/rclone/rclone/issues/10366) 和 [PR #10369](https://github.com/rclone/rclone/pull/10369)。目录移入自身的 VFS 问题见 [#10367](https://github.com/rclone/rclone/issues/10367) 和 [#10372](https://github.com/rclone/rclone/pull/10372)。
+**回归**　`TestRejectOverlappingPaths` 检查带前缀和无前缀的 COPY/MOVE、源内容是否保留，以及相似名称的正常复制。相关讨论见 [问题 #10366](https://github.com/rclone/rclone/issues/10366) 和 [合并请求 #10369](https://github.com/rclone/rclone/pull/10369)。目录移入自身的 VFS 问题见 [#10367](https://github.com/rclone/rclone/issues/10367) 和 [#10372](https://github.com/rclone/rclone/pull/10372)。
 
 ## 4. 上传文件大小传递
 
-**分支** `codex/webdav-upload-size` · [PR #10754](https://github.com/rclone/rclone/pull/10754)
+**分支** `codex/webdav-upload-size` · [合并请求 #10754](https://github.com/rclone/rclone/pull/10754)
 
 WebDAV 可以从 `Content-Length` 取得上传大小。Finder 分块写入时还可能用 `X-Expected-Entity-Length` 表示整个文件的大小。VFS 转成流式上传后，后端看到的源大小仍可能是 -1，难以提前规划分片。
 
@@ -73,7 +73,7 @@ WebDAV 可以从 `Content-Length` 取得上传大小。Finder 分块写入时还
 
 ## 5. 上传取消通知
 
-**分支** `codex/webdav-upload-cancel` · [PR #10755](https://github.com/rclone/rclone/pull/10755)
+**分支** `codex/webdav-upload-cancel` · [合并请求 #10755](https://github.com/rclone/rclone/pull/10755)
 
 客户端取消 PUT 时，后端可能还在等待输入，也可能已经读完请求体、正在提交。VFS 的上传上下文可以比 HTTP 请求存活得更久，仅检查 EOF 无法中断这两种等待。
 
@@ -85,7 +85,7 @@ WebDAV 可以从 `Content-Length` 取得上传大小。Finder 分块写入时还
 
 ## 6. PROPFIND 请求内复用目录结果
 
-**分支** `codex/webdav-propfind-listing` · [PR #10752](https://github.com/rclone/rclone/pull/10752)
+**分支** `codex/webdav-propfind-listing` · [合并请求 #10752](https://github.com/rclone/rclone/pull/10752)
 
 Finder 浏览目录时会用 PROPFIND 查询子项属性。关闭 VFS 目录缓存后，WebDAV 对同一批子项反复打开和查询属性，可能每次都重新列出父目录。
 
@@ -104,7 +104,7 @@ go test -race -count=1 ./vfs
 
 综合版额外保留跨功能测试，例如 `TestWebDAVFSStreamingAbort` 同时检查预期大小、输入中止与 HTTP 400。原版覆盖顺序和目录移动回退的对照测试也留在综合版。
 
-## 附录　原版 rclone 与 Finder 的移动行为
+## 目录移动与回退
 
 下表描述通用移动路径。具体后端返回的错误会影响是否回退。
 

@@ -1,12 +1,12 @@
 # scripts 目录
 
-本目录只保留当前构建、运行、25项系统验收和独立性能实验需要的脚本。系统验收规范及条件覆盖矩阵见 [`docs/verification.md`](../docs/verification.md)。
+本目录只保留当前构建、运行、25项系统验收和独立性能实验需要的脚本。系统验收规范及条件覆盖矩阵见 [`docs/testing/verification.md`](../docs/testing/verification.md)。
 
 ## 构建与运行入口
 
 - `run-go-service.sh`：Docker Compose 内部入口。
 - `build-macos-webdav.sh`、`run-macos-webdav.sh`：构建并运行不依赖 Docker 的 macOS WebDAV 服务。
-- `build-macos-mount.sh`：可选的 macFUSE 原生 mount 构建，不是推荐挂载路径。
+- `build-macos-mount.sh`：可选的 macFUSE 原生挂载程序构建，不是推荐挂载路径。
 - `mount-webdav-macos.py`：挂载、核对和卸载 macOS WebDAV。
 - `live-webdav-state.py`：故障会话切换前后保存和恢复现行服务状态。
 
