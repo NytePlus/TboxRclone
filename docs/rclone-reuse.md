@@ -1,6 +1,21 @@
 # SJTU 后端与 rclone 的分工
 
-本文记录 [#19](https://github.com/NytePlus/TboxRclone/issues/19) 的实现和验证边界。对照版本为 [rclone-tced-oot 的 tced.go，4fd54c4](https://github.com/Young-Lord/rclone-tced-oot/blob/4fd54c4834d757c467e2900e7ee4e63ae9254066/backend/tced/tced.go) 和 [本仓库固定的 rclone](https://github.com/rclone/rclone/tree/b93b73bcb08fc981fac11b24218aaf205eb0c656)。适用条件为单个受控写入客户端、同一个私有状态目录和所有权登记目录，详见[并发契约](concurrency-contract.md)。
+本文记录 [#19](https://github.com/NytePlus/TboxRclone/issues/19) 的实现和验证边界。对照版本为 [rclone-tced-oot 的 tced.go，4fd54c4](https://github.com/Young-Lord/rclone-tced-oot/blob/4fd54c4834d757c467e2900e7ee4e63ae9254066/backend/tced/tced.go) 和 [本仓库固定的 rclone](https://github.com/NytePlus/rclone/tree/ceca990657c5a41edf078aa5dd544633f04dd459)。适用条件为单个受控写入客户端、同一个私有状态目录和所有权登记目录，详见[并发契约](concurrency-contract.md)。
+
+## 代码分工
+
+| 组件 | 回答的问题 | 具体职责 |
+|---|---|---|
+| rclone | 用户想执行什么文件操作？ | 处理 CLI、WebDAV 和 VFS 请求，调用文件系统接口 |
+| [`backend/sjtu`](../backend/sjtu) | 如何将 rclone 的文件操作转换成交大云盘操作？ | 注册后端，转换配置、路径、Range 和长度提示，返回 rclone 对象、错误和重试标记 |
+| [`internal/sjtu`](../internal/sjtu) | 如何可靠、高效地完成这项云盘操作？ | `Drive` 选择上传方式，核对文件版本，管理路径占用、并发额度和写入范围，协调 Journal、传输和恢复 |
+| [`internal/sjtu/smh`](../internal/sjtu/smh) | 具体应该向交大云盘发送什么 HTTP 请求？ | 构造并发送请求，处理令牌、签名、分页和异步任务，校验响应格式、范围及 ETag |
+
+这四项职责在同一进程内完成。适配器向 `Drive` 传入已经编码的完整云盘路径。不同 rclone remote 即使指向不同子目录，只要属于同一云空间，就共享进程内的路径占用和并发额度。
+
+- **上传**由 [`Object.Update`](../backend/sjtu/object.go) 解析长度提示，交给 [`Drive.Upload`](../internal/sjtu/upload.go) 选择流式或持久化路径。后者在读取正文前取得写入权限和路径占用，调用 `journal` 与 `transfer`，最后返回云端元数据。
+- **移动和复制**由 [`operations.go`](../backend/sjtu/operations.go) 转换源和目标。操作层同时占用两个路径，按操作类别[核对版本](../internal/sjtu/version.go)，再调用 SMH 原生接口。适配器决定返回哪种 rclone 错误，以免失败后意外回退。
+- **删除**由 [`Drive.Remove` 和 `Drive.Rmdir`](../internal/sjtu/delete.go) 逐项保存删除意图和回执。原生 `Drive.Purge` 适用独立的递归回收策略。详见 [Journal 的范围](product-boundaries.md#journal-的范围)。
 
 ## 功能与入口
 

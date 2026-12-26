@@ -75,26 +75,3 @@ func (result Result) CheckTrash() error {
 	}
 	return nil
 }
-
-// CopyInfo checks destination metadata without transferring file contents.
-func (c *Client) CopyInfo(ctx context.Context, target, etag, crc64 string, size int64) (Item, error) {
-	i, err := c.Info(ctx, target)
-	if err != nil {
-		return Item{}, err
-	}
-	if !i.IsFile() || int64(i.Size) != size ||
-		i.ETag == "" || strings.HasPrefix(i.ETag, "W/") || !slices.Equal(i.Path, strings.Split(target, "/")) {
-		return Item{}, errors.New("copy destination metadata does not match")
-	}
-	// Prefer the service checksum. ETags are opaque validators, not hashes.
-	// Where no checksum exists, require a matching validator in addition to
-	// the exact success receipt, type, path and length.
-	if crc64 != "" {
-		if string(i.CRC64) != crc64 {
-			return Item{}, errors.New("copy destination checksum does not match")
-		}
-	} else if i.ETag != etag {
-		return Item{}, errors.New("copy destination validator does not match")
-	}
-	return i, nil
-}

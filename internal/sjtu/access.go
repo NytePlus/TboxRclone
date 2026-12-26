@@ -30,12 +30,14 @@ var fileAccess = struct {
 	leases map[*accessLease]bool
 }{leases: make(map[*accessLease]bool)}
 
-func (f *Fs) AcquireFile(p string, write bool) (func(), error) { return f.AcquirePath(p, write, false) }
-func (f *Fs) AcquirePath(p string, write, tree bool) (func(), error) {
+func (f *Drive) AcquireFile(p string, write bool) (func(), error) {
+	return f.AcquirePath(p, write, false)
+}
+func (f *Drive) AcquirePath(p string, write, tree bool) (func(), error) {
 	return f.AcquirePaths(AccessRequest{p, write, tree})
 }
-func (f *Fs) AcquirePaths(requests ...AccessRequest) (func(), error) {
-	lease := &accessLease{scope: f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space, requests: append([]AccessRequest(nil), requests...)}
+func (f *Drive) AcquirePaths(requests ...AccessRequest) (func(), error) {
+	lease := &accessLease{scope: f.Client.Scope(), requests: append([]AccessRequest(nil), requests...)}
 	for i := range lease.requests {
 		lease.requests[i].Path = cloudpath.Key(lease.requests[i].Path)
 	}
@@ -81,9 +83,9 @@ const MaxActiveMutations = defaults.MaxActiveMutations
 
 var mutationSlots sync.Map
 
-func (f *Fs) AcquireMutation(ctx context.Context) (func(), error) {
-	scope := f.Client.Endpoint + "/" + f.Client.Library + "/" + f.Client.Space
-	limit := f.Opt.MaxActiveMutations
+func (f *Drive) AcquireMutation(ctx context.Context) (func(), error) {
+	scope := f.Client.Scope()
+	limit := f.MaxActiveMutations
 	if limit <= 0 {
 		limit = defaults.MaxActiveMutations
 	}

@@ -163,7 +163,7 @@ func run() error {
 	defer store.Close()
 	store.VerifyMode = *verifyMode
 	store.WriteRoot = *root
-	scope := c.Endpoint + "/" + c.Library + "/" + c.Space
+	scope := c.Scope()
 	started := time.Now()
 	record, err := store.Prepare(ctx, scope, *root+"/payload.bin", input, st.Size(), defaults.MaxUploadBytes)
 	staged := time.Now()

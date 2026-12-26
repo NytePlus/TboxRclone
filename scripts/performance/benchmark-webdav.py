@@ -56,6 +56,7 @@ rows = []
 report = {'scope':'code-driven performance experiment; not Finder acceptance', 'source':str(source),
           'size':size,'sha256':sha,'remote_root':remote,'cases':rows,'passed':False}
 tracked = ['internal/sjtu/journal/spool.go','backend/sjtu/object.go',
+           'internal/sjtu/upload.go','internal/sjtu/stream.go','internal/sjtu/mutation.go',
            'internal/sjtu/transfer/multipart.go','internal/sjtu/transfer/pipeline.go','internal/sjtu/recovery/recovery.go',
            'internal/sjtu/smh/verify.go','internal/sjtu/smh/chunk.go','internal/sjtu/defaults/defaults.go',
            'scripts/performance/benchmark-webdav.py','docker-compose.yml']

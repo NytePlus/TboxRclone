@@ -41,7 +41,7 @@ func CheckFresh(ctx context.Context, s *journal.Store, c *smh.Client, r *journal
 	return check(ctx, s, c, r, fresh)
 }
 func check(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, fresh *Fresh) error {
-	if r.Scope != c.Endpoint+"/"+c.Library+"/"+c.Space {
+	if r.Scope != c.Scope() {
 		return errors.New("account or space does not match journal")
 	}
 	if !smh.PathWithinRoot(r.WriteRoot, r.Path) || (r.SourcePath != "" && !smh.PathWithinRoot(r.WriteRoot, r.SourcePath)) {

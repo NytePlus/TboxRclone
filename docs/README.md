@@ -12,6 +12,7 @@
 
 ## 产品与接口
 
+- [rclone、后端适配器、云盘操作和 SMH 请求的代码分工](rclone-reuse.md#代码分工)
 - [单读写客户端与恢复约束](concurrency-contract.md)
 - [交大云盘 API 约束](api.md)
 - [rclone 组件复用、后端能力和三种上传模式](rclone-reuse.md)

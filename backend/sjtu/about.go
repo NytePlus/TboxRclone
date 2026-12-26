@@ -9,9 +9,9 @@ import (
 
 // About reports only values the configured space actually supplied.
 func (f *Fs) About(ctx context.Context) (*fs.Usage, error) {
-	usage, err := f.Client.Usage(ctx)
+	usage, err := f.drive().Usage(ctx)
 	if err != nil {
-		return nil, mapped(err, fs.ErrorDirNotFound)
+		return nil, backendError(err)
 	}
 	value := func(n *smh.Int64) *int64 {
 		if n == nil {

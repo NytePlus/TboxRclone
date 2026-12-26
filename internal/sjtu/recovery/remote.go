@@ -38,7 +38,7 @@ func reconcileRemote(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	if r.State == "Committed" {
 		return nil
 	}
-	if r.Scope != c.Endpoint+"/"+c.Library+"/"+c.Space || !cloudpath.Descendant(r.WriteRoot, r.Path) {
+	if r.Scope != c.Scope() || !cloudpath.Descendant(r.WriteRoot, r.Path) {
 		return errors.New("remote intent does not match the space or write root")
 	}
 	if r.Kind == "copy" && (!cloudpath.Descendant(r.WriteRoot, r.SourcePath) || cloudpath.Key(r.SourcePath) == cloudpath.Key(r.Path) || r.OldETag == "" || r.Size < 0) {
@@ -59,7 +59,7 @@ func reconcileRemote(ctx context.Context, s *journal.Store, c *smh.Client, r *jo
 	var err error
 	switch r.Kind {
 	case "copy":
-		_, err = c.CopyInfo(ctx, r.Path, r.OldETag, r.SourceCRC64, r.Size)
+		_, err = CopyInfo(ctx, c, r.Path, r.OldETag, r.SourceCRC64, r.Size)
 	case "purge":
 		err = verifyPurge(ctx, c, r)
 	default:
@@ -88,4 +88,27 @@ func verifyPurge(ctx context.Context, c *smh.Client, r *journal.Record) error {
 		return err
 	}
 	return errors.New("purge target still exists or was recreated; refusing replay")
+}
+
+// CopyInfo checks destination metadata without transferring file contents.
+func CopyInfo(ctx context.Context, c *smh.Client, target, etag, crc64 string, size int64) (smh.Item, error) {
+	i, err := c.Info(ctx, target)
+	if err != nil {
+		return smh.Item{}, err
+	}
+	if !i.IsFile() || int64(i.Size) != size ||
+		i.ETag == "" || strings.HasPrefix(i.ETag, "W/") || !slices.Equal(i.Path, strings.Split(target, "/")) {
+		return smh.Item{}, errors.New("copy destination metadata does not match")
+	}
+	// Prefer the service checksum. ETags are opaque validators, not hashes.
+	// Where no checksum exists, require a matching validator in addition to
+	// the exact success receipt, type, path and length.
+	if crc64 != "" {
+		if string(i.CRC64) != crc64 {
+			return smh.Item{}, errors.New("copy destination checksum does not match")
+		}
+	} else if i.ETag != etag {
+		return smh.Item{}, errors.New("copy destination validator does not match")
+	}
+	return i, nil
 }

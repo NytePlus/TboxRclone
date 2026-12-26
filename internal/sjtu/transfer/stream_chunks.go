@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/nyte/TboxRclone/internal/sjtu/defaults"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
 	"github.com/rclone/rclone/fs"
+	"github.com/rclone/rclone/fs/object"
 	"github.com/rclone/rclone/lib/multipart"
 )
 
@@ -29,21 +31,15 @@ type signatureBatch struct {
 	left   int
 }
 
-type sizedSource struct {
-	fs.ObjectInfo
-	size int64
-}
-
-func (s sizedSource) Size() int64 { return s.size }
-
-func uploadChunks(ctx context.Context, c *smh.Client, initial smh.Upload, src fs.ObjectInfo, size int64, in io.Reader) error {
+func uploadChunks(ctx context.Context, c *smh.Client, initial smh.Upload, remote string, size int64, in io.Reader) error {
 	partSize := configuredPartSize(c)
 	count := int(1 + (size-1)/partSize)
 	batch := configuredBatchSize(c)
 	w := &streamChunks{client: c, size: size, partSize: partSize, count: count, batch: batch,
 		key: initial.Key, uploadID: initial.UploadID, path: initial.Path,
 		batches: map[int]*signatureBatch{1: {initial, min(batch, count)}}}
-	_, err := multipart.UploadMultipart(ctx, sizedSource{src, size}, in, multipart.UploadMultipartOptions{Open: w})
+	src := object.NewStaticObjectInfo(remote, time.Time{}, size, true, nil, nil)
+	_, err := multipart.UploadMultipart(ctx, src, in, multipart.UploadMultipartOptions{Open: w})
 	return err
 }
 

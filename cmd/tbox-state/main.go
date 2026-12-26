@@ -47,7 +47,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		if err = ownership.ClaimScope(*ownershipDir, *dir, c.Endpoint+"/"+c.Library+"/"+c.Space); err != nil {
+		if err = ownership.ClaimScope(*ownershipDir, *dir, c.Scope()); err != nil {
 			return err
 		}
 	}

@@ -10,11 +10,10 @@ import (
 	"github.com/nyte/TboxRclone/internal/sjtu/journal"
 	"github.com/nyte/TboxRclone/internal/sjtu/recovery"
 	"github.com/nyte/TboxRclone/internal/sjtu/smh"
-	"github.com/rclone/rclone/fs"
 )
 
 func boundStream(c *smh.Client, r *journal.Record) error {
-	if !r.Streaming() || !r.SpoolReleased || r.Size <= 0 || r.Overwrite || r.Scope != c.Endpoint+"/"+c.Library+"/"+c.Space ||
+	if !r.Streaming() || !r.SpoolReleased || r.Size <= 0 || r.Overwrite || r.Scope != c.Scope() ||
 		!cloudpath.Descendant(r.WriteRoot, r.Path) || r.SourcePath != "" {
 		return errors.New("invalid create-only stream identity")
 	}
@@ -23,7 +22,7 @@ func boundStream(c *smh.Client, r *journal.Record) error {
 
 // Stream sends new, known-length files without a durable copy. The caller
 // retains its source. A failed transfer may require a complete new input.
-func Stream(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, src fs.ObjectInfo, in io.Reader) error {
+func Stream(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Record, in io.Reader) error {
 	if err := boundStream(c, r); err != nil {
 		return err
 	}
@@ -60,7 +59,7 @@ func Stream(ctx context.Context, s *journal.Store, c *smh.Client, r *journal.Rec
 	if r.Kind == "simple" {
 		err = c.PutData(ctx, u, reader, r.Size)
 	} else {
-		err = uploadChunks(ctx, c, u, src, r.Size, reader)
+		err = uploadChunks(ctx, c, u, r.Path, r.Size, reader)
 	}
 	r.SHA256, err = reader.finish(err)
 	if err == nil {

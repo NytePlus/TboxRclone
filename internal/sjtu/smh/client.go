@@ -259,6 +259,9 @@ func unknownProtocol(mutation bool) error {
 	return ErrProtocol
 }
 
+// Scope identifies the space in journal records and local ownership checks.
+func (c *Client) Scope() string { return c.Endpoint + "/" + c.Library + "/" + c.Space }
+
 // Info returns file or directory metadata.
 func (c *Client) Info(ctx context.Context, p string) (Item, error) {
 	var i Item
